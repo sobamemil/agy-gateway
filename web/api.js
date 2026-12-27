@@ -36,6 +36,14 @@ export function getLogs(limit = 100) {
   return request("GET", `/api/logs?limit=${limit}`);
 }
 
+export function getAnalytics(range = "24h") {
+  return request("GET", `/api/analytics?range=${encodeURIComponent(range)}`);
+}
+
+export function getModels() {
+  return request("GET", "/v1/models");
+}
+
 export function getSettings() {
   return request("GET", "/api/settings");
 }

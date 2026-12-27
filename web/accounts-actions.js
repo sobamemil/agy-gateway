@@ -60,7 +60,7 @@ function refreshButton(name, label, action, handler, { danger = false, disabled 
   return button;
 }
 
-export function buildAccountControls(vm, total) {
+export function buildAccountControls(vm, total, onInspect = null) {
   const id = vm.account.id;
   const busy = store.rowBusyIds.has(id);
   const refreshing = store.rowRefreshingIds.has(id) || Boolean(vm.account.refreshing);
@@ -69,11 +69,12 @@ export function buildAccountControls(vm, total) {
   const refresh = refreshButton("refresh", refreshing ? "쿼터 새로고침 중" : "쿼터 새로고침", "refresh", () => refreshOne(vm), { disabled: busy || refreshing, spinnerBusy: refreshing });
   const paused = vm.account.status === "paused";
   const pause = refreshButton(paused ? "play" : "pause", paused ? "재개" : "일시정지", "pause", () => togglePause(vm), { disabled: busy });
+  const detail = onInspect ? refreshButton("info", "상세", "detail", (event) => onInspect(vm, event.currentTarget), { disabled: false }) : null;
   const edit = refreshButton("sliders", "설정 편집", "edit", () => openEditDialog(vm), { disabled: busy });
   const remove = refreshButton("trash", "계정 삭제", "delete", () => openDeleteDialog(vm), { danger: true, disabled: busy });
   refresh.dataset.tip = refresh.getAttribute("aria-label");
   refresh.title = refresh.getAttribute("aria-label");
-  return h("div", { class: "account-card__controls" }, up, down, refresh, pause, edit, remove);
+  return h("div", { class: "account-card__controls" }, up, down, refresh, pause, detail, edit, remove);
 }
 
 const ACTION_LABELS = { reorder: "우선순위 변경", pause: "일시정지", resume: "재개" };

@@ -66,8 +66,8 @@ function makeInput(accounts: readonly Account[], overrides: Partial<RouterInput>
   };
 }
 
-test("v0.2.0 defaults to auto routing and preserves backward compatibility for manual policies", () => {
-  assert.equal(APP_VERSION, "0.2.0");
+test("v0.3.0 defaults to auto routing and preserves backward compatibility for manual policies", () => {
+  assert.equal(APP_VERSION, "0.3.0");
   assert.equal(DEFAULT_SETTINGS.strategy, "auto");
   const autoPatch = validateSettingsPatch(DEFAULT_SETTINGS, { strategy: "auto" });
   assert.equal(autoPatch.ok, true);

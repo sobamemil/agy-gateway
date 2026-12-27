@@ -1,10 +1,12 @@
 import {
   clampPct,
   formatClock,
+  formatCompactNumber,
   formatDateLabel,
   formatFullTitle,
   formatLatency,
   formatNumber,
+  formatUsd,
   maskAccountStatus,
   maskProxy,
   statusPillKind,
@@ -297,24 +299,64 @@ export function buildLogVM(log) {
     statusKey: status.key,
     statusLabel: status.label,
     statusPill: status.pill,
+    errorText: typeof log.error === "string" && log.error.length > 0 ? log.error : null,
     tokensEmpty,
     cacheReused,
     tokens: { input, output, cache },
     latencyMs: typeof log.latencyMs === "number" && Number.isFinite(log.latencyMs) ? log.latencyMs : null,
+    raw: log,
   };
 }
 
-export function filterLogs(logs, filter) {
+export function computeCallsSummaryKpi(logs, logsLoaded, overview, analytics24h) {
+  const summary = analytics24h?.summary;
+  if (summary && typeof summary.totalRequests === "number") {
+    const calls = summary.totalRequests;
+    const rate = Math.round(summary.successRatePct ?? 0);
+    const cachePct = Math.round(summary.cacheHitRatePct ?? 0);
+    const foot = calls === 0 ? "호출 없음" : `성공률 ${rate}% · 캐시 재사용 ${cachePct}%`;
+    return { value: `${formatNumber(calls)}건`, foot };
+  }
+  const legacy = computeCallsKpi(logs, logsLoaded, overview);
+  const callsOnly = legacy.value.split("/")[0].trim();
+  const foot = legacy.foot.replace(/^최근 24시간 · /u, "").replace(/캐시 적중/u, "캐시 재사용");
+  return { value: `${callsOnly}건`, foot };
+}
+
+export function computeSavingsKpi(analytics24h) {
+  const summary = analytics24h?.summary;
+  if (!summary || typeof summary.estimatedSavedUsd !== "number") {
+    return { value: "$0.00", foot: "호출 없음", empty: true };
+  }
+  const calls = typeof summary.totalRequests === "number" ? summary.totalRequests : 0;
+  if (calls === 0) {
+    return { value: "$0.00", foot: "호출 없음", empty: true };
+  }
+  const tokens = typeof summary.totalTokens === "number" ? summary.totalTokens : 0;
+  return {
+    value: formatUsd(summary.estimatedSavedUsd),
+    foot: `${formatCompactNumber(tokens)} 토큰 · 참고 API 단가`,
+    empty: false,
+  };
+}
+
+export function filterLogs(logs, filter, query = "") {
+  let result = logs;
   if (filter === "openai") {
-    return logs.filter((log) => log.ifaceKey === "openai");
+    result = result.filter((log) => log.ifaceKey === "openai");
+  } else if (filter === "acp") {
+    result = result.filter((log) => log.ifaceKey === "acp");
+  } else if (filter === "issues") {
+    result = result.filter((log) => log.statusKey === "error" || log.statusKey === "rate_limited" || log.failoverCount > 0);
   }
-  if (filter === "acp") {
-    return logs.filter((log) => log.ifaceKey === "acp");
+  const needle = String(query ?? "").trim().toLowerCase();
+  if (!needle) {
+    return result;
   }
-  if (filter === "issues") {
-    return logs.filter((log) => log.statusKey === "error" || log.statusKey === "rate_limited" || log.failoverCount > 0);
-  }
-  return logs;
+  return result.filter((log) => {
+    const haystack = [log.modelLabel, log.accountAlias, log.ifaceLabel, log.statusLabel, log.errorText].filter(Boolean).join(" ").toLowerCase();
+    return haystack.includes(needle);
+  });
 }
 
 export function formatLatencyLabel(latencyMs) {

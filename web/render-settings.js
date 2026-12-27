@@ -2,6 +2,7 @@ import { h, clear, sk, pill, buildBanner, emptyBlock, makeButton, setBusy } from
 import { icon } from "./icons.js";
 import { store, actions, DEFAULT_SETTINGS } from "./state.js";
 import { formatClock } from "./format.js";
+import { getResolvedSystemScheme, getThemeMode, setThemeMode } from "./theme.js";
 
 const AUTO_DESC = "대화가 이어지면 같은 계정을 유지하고, 초기화가 임박한 잔여량을 먼저 쓰며, 혼잡하거나 한도에 도달한 계정은 자동으로 우회합니다.";
 const AUTO_HIGHLIGHTS = [
@@ -365,8 +366,45 @@ function buildAdvancedSection(state, saving, fields) {
   return { details, statusNode, radioEntries: strategy.radioEntries };
 }
 
+function buildThemeSection() {
+  const currentMode = getThemeMode();
+  const sysLabel = getResolvedSystemScheme() === "dark" ? "다크" : "라이트";
+  const options = [
+    { key: "system", label: `시스템 (${sysLabel})`, iconName: "monitor" },
+    { key: "light", label: "라이트", iconName: "sun" },
+    { key: "dark", label: "다크", iconName: "moon" },
+  ];
+  const control = h("div", { class: "segmented theme-segmented", role: "group", "aria-label": "화면 테마 선택" });
+  for (const opt of options) {
+    control.append(
+      h(
+        "button",
+        {
+          type: "button",
+          class: "segmented__btn theme-btn",
+          "aria-pressed": currentMode === opt.key ? "true" : "false",
+          dataset: { themeOption: opt.key },
+          onClick: () => {
+            setThemeMode(opt.key);
+            renderSettings();
+          },
+        },
+        icon(opt.iconName, 14),
+        h("span", { text: opt.label }),
+      ),
+    );
+  }
+  return h(
+    "div",
+    { class: "settings-theme-row" },
+    h("div", {}, h("div", { class: "settings-row__label", text: "화면 테마" }), h("div", { class: "settings-row__helper", text: "브라우저에 즉시 저장되며 다른 탭과 동기화됩니다." })),
+    control,
+  );
+}
+
 function buildPanelDom(state, saving, fields) {
   const heroRefs = buildAutoHeroCard(state, saving);
+  const themeRow = buildThemeSection();
   const advanced = buildAdvancedSection(state, saving, fields);
   const resetButton = makeButton({ variant: "ghost", label: "기본값으로 되돌리기", onClick: () => actions.resetSettingsDraft(), className: "settings-reset" });
   resetButton.classList.toggle("is-placeholder", !state.differs);
@@ -383,6 +421,7 @@ function buildPanelDom(state, saving, fields) {
     "div",
     { class: "settings-panel" },
     heroRefs.card,
+    themeRow,
     advanced.details,
     bannerSlot,
     h("div", { class: "settings-footer" }, resetButton, h("div", { class: "settings-footer__end" }, feedback, saveButton)),

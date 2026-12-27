@@ -1,6 +1,6 @@
 import { store } from "./state.js";
 import { h, clear, sk } from "./dom.js";
-import { computeAccountsKpi, computeCallsKpi, computeQuotaKpis } from "./view-models.js";
+import { computeAccountsKpi, computeCallsSummaryKpi, computeQuotaKpis, computeSavingsKpi } from "./view-models.js";
 
 function metric(label, valueText) {
   return h("div", { class: "kpi__metric" }, h("span", { class: "kpi__num", text: valueText }), h("span", { class: "kpi__cap", text: label }));
@@ -21,9 +21,9 @@ function dualSkeleton() {
   return h(
     "div",
     { class: "kpi__dual" },
-    h("div", { class: "kpi__metric" }, sk(48, 24), sk(30, 11)),
+    h("div", { class: "kpi__metric" }, sk(46, 22), sk(28, 11)),
     h("span", { class: "kpi__divider", "aria-hidden": "true" }),
-    h("div", { class: "kpi__metric" }, sk(48, 24), sk(30, 11)),
+    h("div", { class: "kpi__metric" }, sk(46, 22), sk(28, 11)),
   );
 }
 
@@ -34,60 +34,67 @@ function renderAccountsKpi(valueSlot, footSlot) {
       clear(footSlot, "");
       return;
     }
-    clear(valueSlot, sk(88, 26));
-    clear(footSlot, sk(150, 12));
+    clear(valueSlot, sk(76, 26));
+    clear(footSlot, sk(140, 12));
     return;
   }
   const kpi = computeAccountsKpi(store.overview, store.accounts, store.accountsLoaded);
+  const okCount = store.accounts.filter((account) => account.status === "ok").length;
+  const paused = store.accounts.filter((account) => account.status === "paused").length;
+  const unavailable = store.accounts.filter(
+    (account) => account.status === "needs_login" || account.status === "tos_error" || account.status === "disabled",
+  ).length;
   clear(valueSlot, kpi.value);
-  clear(footSlot, kpi.foot);
+  clear(footSlot, store.accounts.length === 0 ? "연결된 계정 없음" : `정상 ${okCount} · 일시정지 ${paused} · 사용 불가 ${unavailable}`);
 }
 
-function renderQuotaKpis(geminiValue, geminiFoot, claudeValue, claudeFoot) {
+function renderGeminiKpi(valueSlot, footSlot) {
   if (!store.accountsLoaded) {
     if (store.accountsError) {
-      clear(geminiValue, dualNode(null, null, true));
-      clear(claudeValue, dualNode(null, null, true));
+      clear(valueSlot, dualNode(null, null, true));
     } else {
-      clear(geminiValue, dualSkeleton());
-      clear(claudeValue, dualSkeleton());
+      clear(valueSlot, dualSkeleton());
     }
-    clear(geminiFoot, "");
-    clear(claudeFoot, "");
+    clear(footSlot, "");
     return;
   }
   const { gemini, claude } = computeQuotaKpis(store.accounts);
   if (gemini.mode === "dual") {
-    clear(geminiValue, dualNode(gemini.h5, gemini.weekly, false));
+    clear(valueSlot, dualNode(gemini.h5, gemini.weekly, false));
+    const h5 = typeof gemini.h5 === "number" ? `${gemini.h5}%` : "–";
+    const wk = typeof gemini.weekly === "number" ? `${gemini.weekly}%` : "–";
+    const claudeNote = claude.mode === "dual" && typeof claude.h5 === "number" ? ` · 3P ${claude.h5}%` : "";
+    clear(footSlot, `5시간 ${h5} · 주간 ${wk}${claudeNote}`);
   } else {
-    clear(geminiValue, dualNode(null, null, true));
-  }
-  clear(geminiFoot, "");
-  if (claude.mode === "unsupported") {
-    clear(claudeValue, h("span", { class: "kpi__unsupported", text: "미지원" }));
-    clear(claudeFoot, "Claude 3P 사용 안 함");
-  } else if (claude.mode === "dual") {
-    clear(claudeValue, dualNode(claude.h5, claude.weekly, false));
-    clear(claudeFoot, "");
-  } else {
-    clear(claudeValue, dualNode(null, null, true));
-    clear(claudeFoot, "");
+    clear(valueSlot, dualNode(null, null, true));
+    clear(footSlot, "쿼터 정보 없음");
   }
 }
 
 function renderCallsKpi(valueSlot, footSlot) {
-  if (!store.logsLoaded && !store.logsError && !store.overview) {
-    clear(valueSlot, sk(88, 26));
-    clear(footSlot, sk(150, 12));
+  if (!store.logsLoaded && !store.logsError && !store.overview && !store.analytics24h) {
+    clear(valueSlot, sk(76, 26));
+    clear(footSlot, sk(140, 12));
     return;
   }
-  if (!store.logsLoaded && store.logsError && !store.overview) {
+  if (!store.logsLoaded && store.logsError && !store.overview && !store.analytics24h) {
     clear(valueSlot, "–");
     clear(footSlot, "");
     return;
   }
-  const kpi = computeCallsKpi(store.logs, store.logsLoaded, store.overview);
+  const kpi = computeCallsSummaryKpi(store.logs, store.logsLoaded, store.overview, store.analytics24h);
   clear(valueSlot, kpi.value);
+  clear(footSlot, kpi.foot);
+}
+
+function renderSavingsKpi(valueSlot, footSlot) {
+  if (!store.booted && !store.analytics24h) {
+    clear(valueSlot, sk(84, 26));
+    clear(footSlot, sk(150, 12));
+    return;
+  }
+  const kpi = computeSavingsKpi(store.analytics24h);
+  clear(valueSlot, h("span", { class: kpi.empty ? "kpi__muted-num" : "", text: kpi.value }));
   clear(footSlot, kpi.foot);
 }
 
@@ -98,11 +105,7 @@ export function renderKpis() {
     return;
   }
   renderAccountsKpi(accountsValue, accountsFoot);
-  renderQuotaKpis(
-    document.getElementById("kpi-gemini-value"),
-    document.getElementById("kpi-gemini-foot"),
-    document.getElementById("kpi-claude-value"),
-    document.getElementById("kpi-claude-foot"),
-  );
+  renderGeminiKpi(document.getElementById("kpi-gemini-value"), document.getElementById("kpi-gemini-foot"));
   renderCallsKpi(document.getElementById("kpi-calls-value"), document.getElementById("kpi-calls-foot"));
+  renderSavingsKpi(document.getElementById("kpi-savings-value"), document.getElementById("kpi-savings-foot"));
 }

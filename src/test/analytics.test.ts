@@ -1,0 +1,206 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  computeAnalyticsReport,
+  estimateLogCostUsd,
+  parseAnalyticsRange,
+  PRICING_NOTE,
+} from "../core/analytics.js";
+import type { Account, RequestLog } from "../core/types.js";
+import { createTestHarness, seedAccount } from "./server-harness.js";
+
+function makeAccount(id: string, alias: string, priority: number): Account {
+  const nowIso = "2026-12-27T12:00:00.000Z";
+  return {
+    id,
+    alias,
+    email: null,
+    mode: "isolated",
+    homePath: `/tmp/${id}`,
+    proxyUrl: null,
+    priority,
+    status: "ok",
+    statusReason: null,
+    cooldownUntil: null,
+    cooldownStartedAt: null,
+    quota: null,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+    lastUsedAt: null,
+    lastRefreshAt: null,
+    lastError: null,
+    requestCount: 0,
+  };
+}
+
+function makeLog(overrides: Partial<RequestLog> & { readonly id: number; readonly timestamp: string }): RequestLog {
+  return {
+    requestId: `req-${overrides.id}`,
+    interface: "openai",
+    model: "gemini-4-neon",
+    bucket: "gemini",
+    accountId: "acc-1",
+    accountAlias: "primary",
+    status: "success",
+    httpStatus: 200,
+    latencyMs: 500,
+    promptTokens: 1000,
+    completionTokens: 200,
+    totalTokens: 1200,
+    cacheReadTokens: 0,
+    cacheReused: false,
+    failoverAttempts: 0,
+    attemptErrors: [],
+    error: null,
+    ...overrides,
+  };
+}
+
+test("estimateLogCostUsd handles zero, effort suffixes, cache clamping, negative values, and fallbacks", () => {
+  const zero = estimateLogCostUsd({ model: "gemini-4-neon", bucket: "gemini", promptTokens: 0, completionTokens: 0, cacheReadTokens: 0 });
+  assert.deepEqual(zero, { estimatedUsd: 0, cacheSavedUsd: 0 });
+
+  // gemini-4-neon: input 2.0, output 12.0, cacheRead 0.2 per 1M
+  const standard = estimateLogCostUsd({
+    model: "gemini-4-neon-high",
+    bucket: "gemini",
+    promptTokens: 1_000_000,
+    completionTokens: 500_000,
+    cacheReadTokens: 200_000,
+  });
+  // uncached 800k * 2.0 = 1.60, cache 200k * 0.2 = 0.04, output 500k * 12.0 = 6.00 => 7.64
+  assert.equal(standard.estimatedUsd, 7.64);
+  // cache saved: 200k * (2.0 - 0.2) = 0.36
+  assert.equal(standard.cacheSavedUsd, 0.36);
+
+  // Clamp cacheReadTokens <= promptTokens and guard negative/NaN inputs
+  const clamped = estimateLogCostUsd({
+    model: "claude-opus-5-5",
+    bucket: "3p",
+    promptTokens: 100_000,
+    completionTokens: -50,
+    cacheReadTokens: 999_999,
+  });
+  assert.equal(clamped.estimatedUsd, 0.15);
+  assert.equal(clamped.cacheSavedUsd, 1.35);
+
+  const fallback = estimateLogCostUsd({
+    model: "custom-model",
+    bucket: "3p",
+    promptTokens: 1_000_000,
+    completionTokens: 0,
+    cacheReadTokens: 0,
+  });
+  assert.equal(fallback.estimatedUsd, 3);
+  assert.equal(fallback.cacheSavedUsd, 0);
+});
+
+test("parseAnalyticsRange accepts 24h, 7d, 30d, default empty, and rejects invalid values", () => {
+  assert.equal(parseAnalyticsRange(null), "24h");
+  assert.equal(parseAnalyticsRange(undefined), "24h");
+  assert.equal(parseAnalyticsRange(""), "24h");
+  assert.equal(parseAnalyticsRange("24h"), "24h");
+  assert.equal(parseAnalyticsRange("7d"), "7d");
+  assert.equal(parseAnalyticsRange("30d"), "30d");
+  assert.equal(parseAnalyticsRange("90d"), null);
+  assert.equal(parseAnalyticsRange("week"), null);
+});
+
+test("computeAnalyticsReport aggregates 24h/7d/30d accurately, excludes lifecycle logs, and handles empty input", () => {
+  const nowMs = Date.parse("2026-12-27T12:30:00.000Z");
+  const accounts = [makeAccount("acc-1", "primary", 10), makeAccount("acc-2", "secondary", 20)];
+
+  const empty = computeAnalyticsReport([], accounts, "24h", nowMs);
+  assert.equal(empty.pricingNote, PRICING_NOTE);
+  assert.equal(empty.timeseries.length, 24);
+  assert.equal(empty.summary.totalRequests, 0);
+  assert.equal(empty.summary.estimatedSavedUsd, 0);
+  assert.equal(empty.summary.avgLatencyMs, null);
+  assert.equal(empty.byAccount.length, 2);
+
+  const logs: RequestLog[] = [
+    makeLog({ id: 1, timestamp: "2026-12-27T11:15:00.000Z", model: "gemini-4-neon", accountId: "acc-1", accountAlias: "primary", latencyMs: 100, promptTokens: 2000, completionTokens: 500, totalTokens: 2500, cacheReadTokens: 1000, cacheReused: true }),
+    makeLog({ id: 2, timestamp: "2026-12-27T11:45:00.000Z", model: "claude-sonnet-5-5", bucket: "3p", accountId: "acc-2", accountAlias: "secondary", latencyMs: 400, promptTokens: 1000, completionTokens: 500, totalTokens: 1500 }),
+    makeLog({ id: 3, timestamp: "2026-12-27T12:05:00.000Z", model: "gemini-4-neon", accountId: "acc-1", accountAlias: "primary", status: "error", httpStatus: 500, latencyMs: 1000, promptTokens: 0, completionTokens: 0, totalTokens: 0, failoverAttempts: 1 }),
+    makeLog({ id: 4, timestamp: "2026-12-27T12:10:00.000Z", interface: "acp", status: "acp_started", latencyMs: 99999, promptTokens: 99999, totalTokens: 99999 }),
+    makeLog({ id: 5, timestamp: "2026-12-27T12:11:00.000Z", interface: "acp", status: "acp_ended", latencyMs: 99999 }),
+    makeLog({ id: 6, timestamp: "2026-12-27T12:12:00.000Z", interface: "acp", status: "acp_exit", latencyMs: 99999 }),
+    makeLog({ id: 7, timestamp: "2026-12-24T10:00:00.000Z", model: "gemini-helium", accountId: "acc-1", accountAlias: "primary", latencyMs: 300, promptTokens: 1000, completionTokens: 1000, totalTokens: 2000 }),
+    makeLog({ id: 8, timestamp: "2026-12-10T10:00:00.000Z", model: "gemini-4-hydrogen", accountId: "old-id", accountAlias: "legacy-alias", latencyMs: 250, promptTokens: 500, completionTokens: 500, totalTokens: 1000 }),
+  ];
+
+  const r24 = computeAnalyticsReport(logs, accounts, "24h", nowMs);
+  assert.equal(r24.timeseries.length, 24);
+  assert.equal(r24.summary.totalRequests, 3);
+  assert.equal(r24.summary.successRequests, 2);
+  assert.equal(r24.summary.errorRequests, 1);
+  assert.equal(r24.summary.failoverRequests, 1);
+  assert.equal(r24.summary.totalTokens, 4000);
+  assert.equal(r24.summary.stickyReuseCount, 1);
+  assert.equal(r24.summary.avgLatencyMs, 500);
+  assert.equal(r24.summary.p50LatencyMs, 400);
+  assert.equal(r24.summary.p95LatencyMs, 1000);
+  const shareSum = r24.byModel.reduce((acc, row) => acc + row.sharePct, 0);
+  assert.equal(Math.round(shareSum), 100);
+  assert.equal(r24.byModel[0].model, "gemini-4-neon");
+
+  const r7 = computeAnalyticsReport(logs, accounts, "7d", nowMs);
+  assert.equal(r7.timeseries.length, 7);
+  assert.equal(r7.summary.totalRequests, 4);
+
+  const r30 = computeAnalyticsReport(logs, accounts, "30d", nowMs);
+  assert.equal(r30.timeseries.length, 30);
+  assert.equal(r30.summary.totalRequests, 5);
+  assert.equal(r30.byAccount.some((row) => row.alias === "legacy-alias"), true);
+});
+
+test("HTTP GET /api/analytics validates range, enforces auth, and overview exposes authEnabled/modelsCount", async () => {
+  const harness = await createTestHarness({ authToken: "secret-token-123", seedDefaultAccounts: false });
+  try {
+    const { account } = seedAccount(harness, "alpha", "alpha");
+    harness.gateway.context.store.addRequestLog({
+      requestId: "req-http-1",
+      timestamp: new Date(harness.gateway.context.clock() - 30_000).toISOString(),
+      interface: "openai",
+      model: "gemini-4-neon",
+      bucket: "gemini",
+      accountId: account.id,
+      accountAlias: account.alias,
+      status: "success",
+      httpStatus: 200,
+      latencyMs: 420,
+      promptTokens: 2000,
+      completionTokens: 400,
+      totalTokens: 2400,
+      cacheReadTokens: 1000,
+      cacheReused: true,
+      failoverAttempts: 0,
+      attemptErrors: [],
+      error: null,
+    });
+
+    const unauth = await harness.http("/api/analytics?range=24h");
+    assert.equal(unauth.status, 401);
+
+    const authHeaders = { authorization: "Bearer secret-token-123" };
+    const invalid = await harness.http("/api/analytics?range=1y", { headers: authHeaders });
+    assert.equal(invalid.status, 400);
+
+    const valid = await harness.http("/api/analytics?range=7d", { headers: authHeaders });
+    assert.equal(valid.status, 200);
+    const report = valid.body as { ok: boolean; range: string; summary: { totalRequests: number; totalTokens: number } };
+    assert.equal(report.ok, true);
+    assert.equal(report.range, "7d");
+    assert.equal(report.summary.totalRequests, 1);
+    assert.equal(report.summary.totalTokens, 2400);
+
+    const overview = await harness.http("/api/overview", { headers: authHeaders });
+    assert.equal(overview.status, 200);
+    const ov = overview.body as { authEnabled: boolean; modelsCount: number; version: string };
+    assert.equal(ov.version, "0.3.0");
+    assert.equal(ov.authEnabled, true);
+    assert.equal(ov.modelsCount, 6);
+  } finally {
+    await harness.close();
+  }
+});

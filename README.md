@@ -1,6 +1,8 @@
 # agy-gateway
 
-Local multi-account gateway and ACP multiplexer for the official agy CLI. It serves OpenAI-compatible `/v1` endpoints on loopback, routes requests across isolated agy accounts by quota state, and pins multi-turn conversations to the same account.
+Local multi-account gateway and ACP multiplexer for the official agy CLI. It serves OpenAI-compatible `/v1` endpoints on loopback, routes requests across isolated agy accounts by quota state, pins multi-turn conversations to the same account, and provides a local telemetry console with light and dark themes.
+
+![AGY Gateway Dashboard](docs/screenshots/dashboard.png)
 
 ## Architecture
 
@@ -25,9 +27,17 @@ OpenAI clients (curl, SDKs)        ACP clients (agy-gateway-acp)
 - Isolated-account warm `agy server` reuse with idle shutdown. Host-mode accounts are never started or stopped by the warm manager.
 - Sleep-aware SSE idle watchdog. Host sleep and clock jumps rebase the silence timer instead of aborting the stream.
 - `agy-gateway-acp` multiplexer. Selects an account through the daemon and launches `agy --no-server acp` with that account's isolated HOME.
-- Local web console for overview, accounts, quotas, request logs, settings, and ACP clients.
+- Analytics and cost-savings API (`GET /api/analytics?range=24h|7d|30d`) with pure SQLite aggregation, reference public API USD-per-1M-token estimates (explicitly labelled as estimates, not actual billing), P50/P95 latency percentiles, model share breakdowns, and per-account performance rows.
+- Self-contained local web console with zero external CDN or font dependencies:
+  - Dual Light/Dark/System theme (`light-dark()` CSS tokens with cross-tab `storage` sync and FOUC prevention, configured in the `설정` tab).
+  - 2-column account dashboard with live 24-hour SVG traffic sparkbars, per-account telemetry footers, and a native `<dialog>` Account Inspector drawer.
+  - Reports tab with `24h` / `7d` / `30d` range selection, request and token SVG charts with hover readouts, model share bar, and account breakdown tables.
+  - Request log explorer with live text search, segmented interface filters, container-responsive sticky table, and a native `<dialog>` Request Detail drawer.
+  - API integration hub with active model chips, auth status badge, and a one-click live connection tester (`GET /health`, `GET /v1/models`, and ACP route probe) measuring response latency in milliseconds.
 - Automatic failover across eligible accounts on transient errors (including DNS, dial, and TLS wake drops), up to 2 hops. Transient `agy login --status` transport failures preserve existing account status instead of flagging accounts as `needs_login`.
 - Secret redaction for OAuth codes, bearer tokens, labelled secrets, URL query credentials, and proxy userinfo in logs, errors, and API responses.
+
+![AGY Gateway Reports](docs/screenshots/reports.png)
 
 ## Requirements
 
@@ -124,7 +134,9 @@ A catalog model ID may carry an effort suffix (`none`, `low`, `medium`, `high`, 
 - `GET /health` returns service status, name, version, and uptime.
 - `GET /v1/models` lists the model catalog with `agy_bucket`.
 - `POST /v1/chat/completions` accepts `model`, `messages`, optional `stream`, and optional `reasoning_effort`. Set `stream` to `true` for `text/event-stream` chunks ending with `data: [DONE]`.
-- `GET /api/overview`, `GET /api/logs` (limit up to 500), `GET`, `PATCH`, and `PUT /api/settings`.
+- `GET /api/overview` includes `authEnabled`, `modelsCount`, account counts, active requests, and today's totals.
+- `GET /api/analytics?range=24h|7d|30d` returns summary metrics, time-series buckets, model share breakdowns, per-account performance rows, and reference API pricing estimates.
+- `GET /api/logs` (limit up to 500), `GET`, `PATCH`, and `PUT /api/settings`.
 - Account management: `GET /api/accounts`, `POST /api/accounts/import-host`, `POST /api/accounts/login/start`, `POST /api/accounts/login/:sessionId/code`, `POST /api/accounts/login/:sessionId/cancel`, `GET`, `PATCH`, `PUT`, and `DELETE /api/accounts/:id`, `PUT` and `POST /api/accounts/reorder`, `POST /api/accounts/:id/refresh`, and `POST /api/accounts/refresh-all`.
 - Router internals: `GET` and `POST /api/router/select`, `POST /api/events/acp`.
 - Optional conversation pinning headers on `/v1/chat/completions`: `X-Session-Id` or `prompt_cache_key`.
@@ -133,6 +145,12 @@ A catalog model ID may carry an effort suffix (`none`, `low`, `medium`, `high`, 
 
 ```bash
 curl http://127.0.0.1:2466/health
+```
+
+### Analytics report
+
+```bash
+curl "http://127.0.0.1:2466/api/analytics?range=24h"
 ```
 
 ### Chat completion
@@ -155,7 +173,7 @@ agy-gateway-acp --version
 
 ### Web console
 
-`http://127.0.0.1:2466` serves the local console for overview metrics, account and quota management, request logs, runtime settings, and ACP client sessions.
+`http://127.0.0.1:2466` serves the local console across five tabs: dashboard, reports, request logs, API integration, and settings.
 
 ## Security Model
 

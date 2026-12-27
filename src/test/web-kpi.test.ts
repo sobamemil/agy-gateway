@@ -20,13 +20,19 @@ interface AccountsKpi {
 interface ViewModelsModule {
   readonly computeAccountsKpi: (overview: unknown, accounts: readonly unknown[], accountsLoaded?: boolean) => AccountsKpi;
   readonly computeCallsKpi: (logs: readonly unknown[], logsLoaded: boolean, overview: unknown) => CallsKpi;
+  readonly computeCallsSummaryKpi: (logs: readonly unknown[], logsLoaded: boolean, overview: unknown, analytics24h: unknown) => CallsKpi;
+  readonly computeSavingsKpi: (analytics24h: unknown) => { readonly value: string; readonly foot: string; readonly empty: boolean };
   readonly computeCacheHitPct: (logs: readonly unknown[], logsLoaded: boolean, overview: unknown) => number | null;
   readonly buildLogVM: (log: unknown) => LogVm;
+  readonly filterLogs: (logs: readonly unknown[], filter: string, query?: string) => readonly unknown[];
 }
 
 interface FormatModule {
   readonly strategyShort: (strategy: string) => string;
   readonly isStrategyMono: (strategy: string) => boolean;
+  readonly formatCompactNumber: (value: number) => string;
+  readonly formatUsd: (value: number) => string;
+  readonly formatRelativeTime: (value: string | number, now?: number) => string;
 }
 
 const viewModelsUrl = new URL("../../web/view-models.js", import.meta.url).href;
@@ -74,7 +80,7 @@ test("Step 3 retry keeps proxyUrl in every Step 2 error result and edit preserve
   assert.match(edit, /\[REDACTED\]/u);
   const indexHtml = webSource("index.html");
   assert.match(indexHtml, /<use href="#i-plus">/u);
-  const styles = webSource("styles.css");
+  const styles = `${webSource("styles.css")}\n${webSource("styles-views.css")}`;
   assert.match(styles, /\.callout__rest \{ color: var\(--text-2\); \}/u);
   assert.match(styles, /\.pool-meta \{ height: auto; flex-direction: column; align-items: flex-start;/u);
 });
@@ -196,4 +202,49 @@ test("Log VM exposes cacheReadTokens with separators and cacheReused pill flag",
   const editSource = webSource("modal-edit.js");
   assert.match(editSource, /프록시 해제\(직접 연결로 전환\)/u);
   assert.match(editSource, /patch\.proxyUrl = null/u);
+});
+
+test("v0.3 formatters, savings KPI, log search filter, theme and drawer contracts", async () => {
+  const format = (await import(formatUrl)) as FormatModule;
+  const vm = (await import(viewModelsUrl)) as ViewModelsModule;
+  assert.equal(format.formatCompactNumber(950), "950");
+  assert.equal(format.formatCompactNumber(58240), "58.2K");
+  assert.equal(format.formatCompactNumber(2_500_000), "2.50M");
+  assert.equal(format.formatUsd(0), "$0.00");
+  assert.equal(format.formatUsd(0.0042), "$0.0042");
+  assert.equal(format.formatUsd(1.42), "$1.42");
+  const now = Date.parse("2026-12-27T12:00:00.000Z");
+  assert.equal(format.formatRelativeTime(now - 20_000, now), "방금 전");
+  assert.equal(format.formatRelativeTime(now - 15 * 60_000, now), "15분 전");
+  assert.equal(format.formatRelativeTime(now - 3 * 3_600_000, now), "3시간 전");
+
+  const emptySavings = vm.computeSavingsKpi({ summary: { totalRequests: 0, totalTokens: 0, estimatedSavedUsd: 0 } });
+  assert.equal(emptySavings.value, "$0.00");
+  assert.equal(emptySavings.empty, true);
+  const realSavings = vm.computeSavingsKpi({ summary: { totalRequests: 12, totalTokens: 58200, estimatedSavedUsd: 1.42 } });
+  assert.equal(realSavings.value, "$1.42");
+  assert.equal(realSavings.foot, "58.2K 토큰 · 참고 API 단가");
+  assert.equal(realSavings.empty, false);
+
+  const callsSummary = vm.computeCallsSummaryKpi([], false, null, { summary: { totalRequests: 30, successRatePct: 100, cacheHitRatePct: 50 } });
+  assert.equal(callsSummary.value, "30건");
+  assert.equal(callsSummary.foot, "성공률 100% · 캐시 재사용 50%");
+
+  const sampleLogs = [
+    { ifaceKey: "openai", statusKey: "success", failoverCount: 0, modelLabel: "gemini-4-neon", accountAlias: "primary-mac", errorText: null },
+    { ifaceKey: "acp", statusKey: "error", failoverCount: 1, modelLabel: "claude-opus-5-5", accountAlias: "secondary-work", errorText: "rate limited" },
+  ];
+  assert.equal(vm.filterLogs(sampleLogs, "all", "neon").length, 1);
+  assert.equal(vm.filterLogs(sampleLogs, "all", "secondary").length, 1);
+  assert.equal(vm.filterLogs(sampleLogs, "all", "rate limited").length, 1);
+  assert.equal(vm.filterLogs(sampleLogs, "issues", "claude").length, 1);
+
+  const html = webSource("index.html");
+  assert.match(html, /meta name="color-scheme" content="light dark"/u);
+  assert.match(html, /localStorage\.getItem\("color-scheme"\)/u);
+  const drawer = webSource("drawer.js");
+  assert.match(drawer, /showModal\(\)/u);
+  assert.match(drawer, /closedby/u);
+  assert.match(drawer, /returnValue = ""/u);
+  assert.doesNotMatch(drawer, /role="dialog"|aria-modal/u);
 });

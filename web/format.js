@@ -103,6 +103,56 @@ export function formatNumber(value) {
   return typeof value === "number" && Number.isFinite(value) ? value.toLocaleString("en-US") : "–";
 }
 
+export function formatCompactNumber(value) {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+    return "–";
+  }
+  if (value >= 1_000_000) {
+    return `${(value / 1_000_000).toFixed(value >= 10_000_000 ? 1 : 2)}M`;
+  }
+  if (value >= 1_000) {
+    return `${(value / 1_000).toFixed(value >= 100_000 ? 0 : 1)}K`;
+  }
+  return String(Math.round(value));
+}
+
+export function formatUsd(value) {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+    return "$0.00";
+  }
+  if (value < 0.01) {
+    return `$${value.toFixed(4)}`;
+  }
+  if (value < 100) {
+    return `$${value.toFixed(2)}`;
+  }
+  return `$${value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+export function formatRelativeTime(value, now = Date.now()) {
+  if (!value) {
+    return "기록 없음";
+  }
+  const stamp = typeof value === "number" ? value : Date.parse(String(value));
+  if (!Number.isFinite(stamp)) {
+    return "기록 없음";
+  }
+  const diffMs = Math.max(0, now - stamp);
+  if (diffMs < MINUTE_MS) {
+    return "방금 전";
+  }
+  const minutes = Math.floor(diffMs / MINUTE_MS);
+  if (minutes < 60) {
+    return `${minutes}분 전`;
+  }
+  const hours = Math.floor(diffMs / HOUR_MS);
+  if (hours < 24) {
+    return `${hours}시간 전`;
+  }
+  const days = Math.floor(diffMs / DAY_MS);
+  return `${days}일 전`;
+}
+
 export function formatLatency(latencyMs) {
   if (typeof latencyMs !== "number" || !Number.isFinite(latencyMs)) {
     return "–";

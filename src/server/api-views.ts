@@ -1,3 +1,4 @@
+import { MODEL_CATALOG } from "../core/openai-format.js";
 import { hasProxyAuth, maskProxyUrl } from "../core/redact.js";
 import { computeEffectiveRemainingPct, isCoolingDown } from "../core/router.js";
 import { APP_NAME, APP_VERSION, type Account, type AccountStatus } from "../core/types.js";
@@ -59,6 +60,8 @@ export function buildOverview(ctx: GatewayContext): Record<string, unknown> {
     agyBin: ctx.runner.binary,
     host: ctx.config.host,
     port: ctx.config.port,
+    authEnabled: Boolean(ctx.config.authToken),
+    modelsCount: MODEL_CATALOG.length,
     accounts: {
       total: accounts.length,
       ok: statusCounts.ok,

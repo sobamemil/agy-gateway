@@ -1,6 +1,7 @@
-import { h, clear, pill } from "./dom.js";
+import { h, clear, pill, makeButton, setBusy } from "./dom.js";
 import { copyButton } from "./copy.js";
 import { store, actions } from "./state.js";
+import { formatClock, formatLatency } from "./format.js";
 
 const AGENT_NAME = "antigravity-pool";
 const SAMPLE_MODEL = "gemini-4-neon";
@@ -83,6 +84,71 @@ function buildCodeBlock(label, code, tools = null) {
   );
 }
 
+function buildEndpointTesterCard(baseUrl) {
+  const authEnabled = Boolean(store.overview?.authEnabled);
+  const authPill = authEnabled ? pill("ok", "Bearer 인증 활성화") : pill("pause", "로컬 전용 · 토큰 미설정");
+  const testState = store.apiTest ?? { state: "idle", ranAt: null, checks: [] };
+  const testBtn = makeButton({
+    variant: "primary",
+    iconName: "activity",
+    label: "연결 테스트",
+    onClick: () => actions.runApiConnectionTest(),
+    className: "tester-btn",
+  });
+  if (testState.state === "running") {
+    setBusy(testBtn, true, "점검 중…", "activity", "연결 테스트");
+  }
+  const models = Array.isArray(store.models) ? store.models : [];
+  const modelChips = models.length > 0
+    ? h("div", { class: "model-chips" }, models.map((m) => h("span", { class: "chip chip--model mono", text: m.id })))
+    : h("span", { class: "field-label", text: "활성 모델 목록을 불러오는 중입니다." });
+
+  const results = h("div", { class: "tester-results", role: "status", "aria-live": "polite" });
+  if (testState.checks.length > 0) {
+    const list = h(
+      "ul",
+      { class: "check-list" },
+      testState.checks.map((item) =>
+        h(
+          "li",
+          { class: "check-item" },
+          h(
+            "div",
+            { class: "check-item__main" },
+            pill(item.ok ? "ok" : "danger", item.ok ? "통과" : "실패"),
+            h("span", { class: "check-item__label mono", text: item.label }),
+            h("span", { class: "check-item__detail", text: item.detail }),
+          ),
+          h("span", { class: "check-item__latency mono", text: formatLatency(item.latencyMs) }),
+        ),
+      ),
+    );
+    results.append(list);
+    if (testState.ranAt) {
+      results.append(h("div", { class: "tester-time mono", text: `최근 점검 ${formatClock(testState.ranAt)}` }));
+    }
+  }
+
+  return h(
+    "article",
+    { class: "client-card client-card--wide tester-card" },
+    h(
+      "div",
+      { class: "client-card__head" },
+      h("div", { class: "tester-card__title-group" }, h("h3", { class: "client-card__title", text: "실시간 엔드포인트 · 연결 점검" }), authPill),
+      testBtn,
+    ),
+    h("p", { class: "client-card__desc", text: "로컬 OpenAI 호환 엔드포인트와 모델 카탈로그, ACP 라우팅 응답 상태를 즉시 확인합니다." }),
+    h(
+      "div",
+      { class: "tester-grid" },
+      buildCopyField("OpenAI 호환 /v1 URL", `${baseUrl}/v1`),
+      h("div", {}, h("span", { class: "field-label", text: `활성 모델 (${models.length})` }), modelChips),
+    ),
+    results,
+  );
+}
+
 function buildOpenCodeCard(baseUrl) {
   const card = h(
     "article",
@@ -125,8 +191,7 @@ function buildPaseoCard() {
   const content = h("div", { class: "client-card__content" }, buildCopyField("에이전트 이름", AGENT_NAME));
   const status = h("div", { class: "paseo-status" }, h("div", { text: view.text }));
   if (view.action) {
-    const action = h("button", { type: "button", class: "btn btn--secondary paseo-status__action", text: view.action, onClick: () => actions.checkPaseo() });
-    status.append(action);
+    status.append(h("button", { type: "button", class: "btn btn--secondary paseo-status__action", text: view.action, onClick: () => actions.checkPaseo() }));
   }
   content.append(status);
   card.append(content);
@@ -141,38 +206,35 @@ function buildSdkCard(baseUrl) {
     { key: "python", label: "Python" },
     { key: "curl", label: "curl" },
   ]) {
-    const button = h("button", {
-      type: "button",
-      class: "lang-btn",
-      "aria-pressed": lang === option.key ? "true" : "false",
-      text: option.label,
-      onClick: () => {
-        if (store.clientLang !== option.key) {
-          store.clientLang = option.key;
-          actions.renderClients();
-        }
-      },
-    });
-    langSwitch.append(button);
+    langSwitch.append(
+      h("button", {
+        type: "button",
+        class: "lang-btn",
+        "aria-pressed": lang === option.key ? "true" : "false",
+        text: option.label,
+        onClick: () => {
+          if (store.clientLang !== option.key) {
+            store.clientLang = option.key;
+            actions.renderClients();
+          }
+        },
+      }),
+    );
   }
   const card = h(
     "article",
     { class: "client-card client-card--wide" },
     h("div", { class: "client-card__head" }, h("h3", { class: "client-card__title", text: "OpenAI SDK · Python / curl" })),
-    h("p", { class: "client-card__desc", text: "같은 주소를 OpenAI 클라이언트의 base_url로 지정합니다. API 키는 예시 값을 그대로 사용합니다." }),
+    h("p", { class: "client-card__desc", text: "같은 주소를 OpenAI 클라이언트의 base_url로 지정합니다. 로컬 전용 환경에서는 예시 키를 그대로 사용합니다." }),
   );
-  const content = h("div", { class: "client-card__content" });
-  content.append(buildCodeBlock(lang === "curl" ? "curl" : "Python", snippet, langSwitch));
-  card.append(content);
+  card.append(h("div", { class: "client-card__content" }, buildCodeBlock(lang === "curl" ? "curl" : "Python", snippet, langSwitch)));
   return card;
 }
 
 export function renderClients() {
   const slot = document.getElementById("clients-slot");
-  if (!slot) {
-    return;
-  }
+  if (!slot) return;
   const baseUrl = gatewayBaseUrl();
-  const grid = h("div", { class: "client-grid" }, buildOpenCodeCard(baseUrl), buildPaseoCard(), buildSdkCard(baseUrl));
-  clear(slot, h("p", { class: "clients-intro", text: "클라이언트에 아래 주소를 복사해 붙여 넣으세요. 요청은 이 Mac 안에서만 처리됩니다." }), grid);
+  const grid = h("div", { class: "client-grid" }, buildEndpointTesterCard(baseUrl), buildOpenCodeCard(baseUrl), buildPaseoCard(), buildSdkCard(baseUrl));
+  clear(slot, grid);
 }

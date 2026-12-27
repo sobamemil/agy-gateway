@@ -104,29 +104,23 @@ export interface LogTotals {
   readonly cacheHitRatePct: number;
 }
 
+const ACCOUNT_COLUMN_MIGRATIONS: readonly { readonly name: string; readonly ddl: string }[] = [
+  { name: "cooldown_started_at", ddl: "ALTER TABLE accounts ADD COLUMN cooldown_started_at TEXT" },
+];
+
 const LOG_COLUMN_MIGRATIONS: readonly { readonly name: string; readonly ddl: string }[] = [
   { name: "cache_read_tokens", ddl: "ALTER TABLE request_logs ADD COLUMN cache_read_tokens INTEGER NOT NULL DEFAULT 0" },
   { name: "cache_reused", ddl: "ALTER TABLE request_logs ADD COLUMN cache_reused INTEGER NOT NULL DEFAULT 0" },
 ];
 
-function migrateRequestLogColumns(db: DatabaseSync): void {
-  const columns = db.prepare("PRAGMA table_info(request_logs)").all() as SqlRow[];
+function migrateTableColumns(
+  db: DatabaseSync,
+  table: "request_logs" | "accounts",
+  migrations: readonly { readonly name: string; readonly ddl: string }[],
+): void {
+  const columns = db.prepare(`PRAGMA table_info(${table})`).all() as SqlRow[];
   const existing = new Set(columns.map((column) => (typeof column.name === "string" ? column.name : "")));
-  for (const migration of LOG_COLUMN_MIGRATIONS) {
-    if (!existing.has(migration.name)) {
-      db.exec(migration.ddl);
-    }
-  }
-}
-
-const ACCOUNT_COLUMN_MIGRATIONS: readonly { readonly name: string; readonly ddl: string }[] = [
-  { name: "cooldown_started_at", ddl: "ALTER TABLE accounts ADD COLUMN cooldown_started_at TEXT" },
-];
-
-function migrateAccountColumns(db: DatabaseSync): void {
-  const columns = db.prepare("PRAGMA table_info(accounts)").all() as SqlRow[];
-  const existing = new Set(columns.map((column) => (typeof column.name === "string" ? column.name : "")));
-  for (const migration of ACCOUNT_COLUMN_MIGRATIONS) {
+  for (const migration of migrations) {
     if (!existing.has(migration.name)) {
       db.exec(migration.ddl);
     }
@@ -200,8 +194,8 @@ export class GatewayStore {
     this.db.exec("PRAGMA journal_mode = WAL;");
     this.db.exec("PRAGMA foreign_keys = ON;");
     this.db.exec(SCHEMA_SQL);
-    migrateRequestLogColumns(this.db);
-    migrateAccountColumns(this.db);
+    migrateTableColumns(this.db, "request_logs", LOG_COLUMN_MIGRATIONS);
+    migrateTableColumns(this.db, "accounts", ACCOUNT_COLUMN_MIGRATIONS);
     if (this.dbPath !== ":memory:") {
       chmodSync(this.dbPath, 0o600);
     }
@@ -458,6 +452,14 @@ export class GatewayStore {
     const rows = this.db
       .prepare(`SELECT * FROM request_logs ${whereClause} ORDER BY id DESC LIMIT ?`)
       .all(...values, limit) as SqlRow[];
+    return rows.map(rowToRequestLog);
+  }
+
+  listRequestLogsSince(sinceIso: string, limit: number = MAX_LOG_ROWS): RequestLog[] {
+    const safeLimit = Math.min(MAX_LOG_ROWS, Math.max(1, Math.floor(Number.isFinite(limit) ? limit : MAX_LOG_ROWS)));
+    const rows = this.db
+      .prepare("SELECT * FROM request_logs WHERE timestamp >= ? ORDER BY id ASC LIMIT ?")
+      .all(sinceIso, safeLimit) as SqlRow[];
     return rows.map(rowToRequestLog);
   }
 

@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { computeAnalyticsReport, parseAnalyticsRange, rangeWindowConfig } from "../core/analytics.js";
 import { redactedErrorMessage } from "../core/redact.js";
 import { validateSettingsPatch } from "../core/settings.js";
 import { APP_NAME, APP_VERSION } from "../core/types.js";
@@ -158,6 +159,23 @@ function handleLogs(ctx: GatewayContext, req: IncomingMessage, res: ServerRespon
   sendJson(res, 200, { ok: true, logs, count: logs.length });
 }
 
+function handleAnalytics(ctx: GatewayContext, req: IncomingMessage, res: ServerResponse, url: URL): void {
+  if (req.method !== "GET") {
+    sendMethodNotAllowed(res, GET_ONLY);
+    return;
+  }
+  const range = parseAnalyticsRange(url.searchParams.get("range"));
+  if (range === null) {
+    sendError(res, 400, "Invalid range parameter. Use 24h, 7d, or 30d.", "invalid_range");
+    return;
+  }
+  const nowMs = ctx.clock();
+  const { startMs } = rangeWindowConfig(range, nowMs);
+  const logs = ctx.store.listRequestLogsSince(new Date(startMs).toISOString());
+  const accounts = ctx.store.listAccounts();
+  sendJson(res, 200, { ok: true, ...computeAnalyticsReport(logs, accounts, range, nowMs) });
+}
+
 async function handleSettings(ctx: GatewayContext, req: IncomingMessage, res: ServerResponse): Promise<void> {
   if (req.method === "GET") {
     sendJson(res, 200, { ok: true, settings: ctx.store.getSettings() });
@@ -220,6 +238,10 @@ async function routeExactApi(
     }
     case "/api/logs": {
       handleLogs(ctx, req, res, url);
+      return true;
+    }
+    case "/api/analytics": {
+      handleAnalytics(ctx, req, res, url);
       return true;
     }
     case "/api/settings": {

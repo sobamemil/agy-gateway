@@ -1,0 +1,41 @@
+{
+  "name": "agy-gateway",
+  "version": "0.1.0",
+  "description": "Local multi-account gateway and ACP multiplexer for the official agy CLI",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/sobamemil/agy-gateway.git"
+  },
+  "homepage": "https://github.com/sobamemil/agy-gateway#readme",
+  "bugs": {
+    "url": "https://github.com/sobamemil/agy-gateway/issues"
+  },
+  "keywords": [
+    "agy",
+    "gateway",
+    "openai-compatible",
+    "multi-account",
+    "acp",
+    "quota",
+    "local-first"
+  ],
+  "type": "module",
+  "bin": {
+    "agy-gateway": "dist/server/main.js",
+    "agy-gateway-acp": "dist/acp/cli.js"
+  },
+  "scripts": {
+    "build": "tsc && chmod +x dist/acp/cli.js dist/server/main.js",
+    "typecheck": "tsc --noEmit",
+    "test": "tsc && node --test dist/test/*.test.js",
+    "start": "node dist/server/main.js"
+  },
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "typescript": "^5.9.3"
+  }
+}

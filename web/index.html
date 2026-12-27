@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark" />
+    <title>AGY Gateway</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <a class="sr-only" href="#main">본문으로 건너뛰기</a>
+
+    <header class="site-header">
+      <div class="header-inner shell">
+        <h1 class="sr-only">AGY Gateway 운영 콘솔</h1>
+        <a class="brand" href="#accounts" aria-label="AGY Gateway 홈">
+          <svg class="brand-mark" viewBox="0 0 28 28" width="28" height="28" aria-hidden="true">
+            <rect x="0.5" y="0.5" width="27" height="27" rx="7" fill="#141920" stroke="#2E3742"/>
+            <path d="M7.5 8.5V19.5M20.5 8.5V19.5" fill="none" stroke="#7A8796" stroke-width="2" stroke-linecap="round"/>
+            <path d="M10.5 14H17.5M15 11.5L17.5 14L15 16.5" fill="none" stroke="#E9EEF4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <span class="wordmark"><strong>AGY</strong> <span>Gateway</span></span>
+        </a>
+
+        <div class="loopback" id="loopback" data-state="pending">
+          <span class="loopback__dot" aria-hidden="true"></span>
+          <span class="loopback__text">
+            <span class="loopback__host" id="loopback-host">127.0.0.1:2466</span>
+            <span class="loopback__sep" aria-hidden="true">·</span>
+            <span class="loopback__label" id="loopback-label" aria-live="polite">확인 중</span>
+          </span>
+        </div>
+
+        <div class="header-spacer"></div>
+
+        <div class="header-right">
+          <button type="button" class="strategy" id="strategy-btn" aria-label="라우팅 설정 열기">
+            <span class="strategy__prefix" aria-hidden="true">라우팅</span>
+            <span class="strategy__value" id="strategy-value">확인 중</span>
+          </button>
+          <button type="button" class="btn btn--secondary refresh-all" id="refresh-all-btn" disabled>
+            <span class="btn__lead" id="refresh-all-lead" aria-hidden="true"></span>
+            <span class="btn__label" id="refresh-all-label">전체 쿼터 새로고침</span>
+          </button>
+          <button type="button" class="btn btn--primary add-account" id="add-account-btn" aria-label="계정 추가">
+            <span class="btn__lead" id="add-account-lead" aria-hidden="true">
+              <svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" focusable="false">
+                <use href="#i-plus"></use>
+              </svg>
+            </span>
+            <span class="btn__label">계정 추가</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main class="shell main" id="main">
+      <div id="global-banner" class="banner-slot"></div>
+
+      <section class="kpis" id="kpi-strip" aria-label="요약 지표">
+        <article class="kpi">
+          <div class="kpi__label">활성 계정 수</div>
+          <div class="kpi__value" id="kpi-accounts-value"></div>
+          <div class="kpi__foot" id="kpi-accounts-foot"></div>
+        </article>
+        <article class="kpi">
+          <div class="kpi__label">Gemini 통합 잔여량</div>
+          <div class="kpi__value" id="kpi-gemini-value"></div>
+          <div class="kpi__foot" id="kpi-gemini-foot"></div>
+        </article>
+        <article class="kpi">
+          <div class="kpi__label">Claude 3P 통합 잔여량</div>
+          <div class="kpi__value" id="kpi-claude-value"></div>
+          <div class="kpi__foot" id="kpi-claude-foot"></div>
+        </article>
+        <article class="kpi">
+          <div class="kpi__label">최근 호출 / 페일오버</div>
+          <div class="kpi__value" id="kpi-calls-value"></div>
+          <div class="kpi__foot" id="kpi-calls-foot"></div>
+        </article>
+      </section>
+
+      <div class="workspace">
+        <nav class="tabs" role="tablist" aria-label="주요 보기">
+          <button type="button" class="tab" role="tab" id="tab-accounts" aria-controls="panel-accounts" aria-selected="true" tabindex="0" data-tab="accounts">
+            계정 풀 <span class="tab__count" id="tab-accounts-count"></span>
+          </button>
+          <button type="button" class="tab" role="tab" id="tab-logs" aria-controls="panel-logs" aria-selected="false" tabindex="-1" data-tab="logs">호출 로그</button>
+          <button type="button" class="tab" role="tab" id="tab-settings" aria-controls="panel-settings" aria-selected="false" tabindex="-1" data-tab="settings">
+            라우팅 설정 <span class="tab__dot" id="tab-settings-dot" hidden aria-hidden="true"></span>
+          </button>
+          <button type="button" class="tab" role="tab" id="tab-clients" aria-controls="panel-clients" aria-selected="false" tabindex="-1" data-tab="clients">클라이언트 연결</button>
+        </nav>
+
+        <section class="panel" id="panel-accounts" role="tabpanel" aria-labelledby="tab-accounts">
+          <h2 class="sr-only">계정 풀</h2>
+          <div id="accounts-slot"></div>
+        </section>
+        <section class="panel" id="panel-logs" role="tabpanel" aria-labelledby="tab-logs" hidden>
+          <h2 class="sr-only">호출 로그</h2>
+          <div id="logs-slot"></div>
+        </section>
+        <section class="panel" id="panel-settings" role="tabpanel" aria-labelledby="tab-settings" hidden>
+          <h2 class="sr-only">라우팅 설정</h2>
+          <div id="settings-slot"></div>
+        </section>
+        <section class="panel" id="panel-clients" role="tabpanel" aria-labelledby="tab-clients" hidden>
+          <h2 class="sr-only">클라이언트 연결</h2>
+          <div id="clients-slot"></div>
+        </section>
+      </div>
+    </main>
+
+    <div id="modal-root"></div>
+    <div id="toast-root"></div>
+
+    <svg hidden aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
+      <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M4.5 12a7.5 7.5 0 0 1 12.8-5.3L20 9.5"/><path d="M20 4.5v5h-5"/><path d="M19.5 12a7.5 7.5 0 0 1-12.8 5.3L4 14.5"/><path d="M4 19.5v-5h5"/></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+      <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
+      <symbol id="i-arrow-down" viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></symbol>
+      <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8.5 5v14M15.5 5v14"/></symbol>
+      <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z"/></symbol>
+      <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V5h6v2M6.5 7l.8 12h9.4l.8-12M10 11v5M14 11v5"/></symbol>
+      <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+      <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+      <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></symbol>
+      <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17h.01"/></symbol>
+      <symbol id="i-external-link" viewBox="0 0 24 24"><path d="M14 5h5v5M19 5l-8 8M11 6H7a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-4"/></symbol>
+      <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
+      <symbol id="i-code" viewBox="0 0 24 24"><path d="M8 8l-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14"/></symbol>
+    </svg>
+
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

@@ -166,8 +166,10 @@ const RATE_LIMIT_PATTERN =
 const AUTHENTICATION_PATTERN =
   /\b401\b|not (?:signed|logged) in|login required|unauthenticated|authentication (?:failed|required)|invalid credentials|invalid_grant|token expired|please (?:sign|log) in/i;
 const REAUTHENTICATE_PATTERN = /re-?authenticate/i;
+const CONCRETE_TRANSPORT_PATTERN =
+  /no such host|ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|ECONNABORTED|ETIMEDOUT|ECONNRESET|ECONNREFUSED|EPIPE|dial tcp|TLS handshake timeout|socket hang up|network is unreachable|temporary failure in name resolution|connection reset by peer|timed? ?out|\bEOF\b/i;
 const TRANSIENT_PATTERN =
-  /\b(?:408|500|502|503|504)\b|timed? ?out|ETIMEDOUT|ECONNRESET|ECONNREFUSED|ECONNABORTED|EPIPE|ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|no such host|dial tcp|TLS handshake timeout|network is unreachable|temporary failure in name resolution|connection reset by peer|\bEOF\b|socket hang up|temporarily unavailable|service unavailable|overloaded|try again|internal server error/i;
+  /\b(?:408|500|502|503|504)\b|temporarily unavailable|service unavailable|overloaded|try again|internal server error/i;
 
 function classificationFor(kind: AgyErrorKind, summary: string): AgyErrorClassification {
   switch (kind) {
@@ -221,11 +223,14 @@ export function classifyAgyError(rawText: string, exitCode: number | null = null
   if (AUTHENTICATION_PATTERN.test(redacted)) {
     return classificationFor("authentication", fallbackSummary);
   }
-  if (TRANSIENT_PATTERN.test(redacted)) {
+  if (CONCRETE_TRANSPORT_PATTERN.test(redacted)) {
     return classificationFor("transient", fallbackSummary);
   }
   if (REAUTHENTICATE_PATTERN.test(redacted)) {
     return classificationFor("authentication", fallbackSummary);
+  }
+  if (TRANSIENT_PATTERN.test(redacted)) {
+    return classificationFor("transient", fallbackSummary);
   }
   return classificationFor("unknown", fallbackSummary);
 }

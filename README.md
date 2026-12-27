@@ -81,7 +81,7 @@ Auto Quota Routing • Multi-Turn Sticky Cache • OpenAI `/v1` & ACP • Dual-T
   <tr>
     <td width="50%">
       <strong><code>agy-gateway-acp</code> Multiplexer</strong><br>
-      Reserves an eligible account atomically through the daemon and runs <code>agy --no-server acp</code> with optional proxy support.
+      Provides atomic account reservation, base-model normalization, and transparent mid-session account failover across official <code>agy --no-server acp</code> instances.
     </td>
     <td width="50%">
       <strong>Bilingual Dual-Theme Console</strong><br>

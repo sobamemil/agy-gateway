@@ -38,16 +38,9 @@ const tabFromHash = () => {
 
 function trackAuthBatch(responses) {
   const list = responses.filter(Boolean);
-  const has401 = list.some((r) => r.status === 401);
-  const has403 = list.some((r) => r.status === 403);
-  if (has401 || has403) {
-    if (has401) store.authRequired = true;
-    if (has403) store.accessForbidden = true;
-    return;
-  }
-  if (list.length > 0 && list.every((r) => r.ok)) {
-    store.authRequired = false;
-    store.accessForbidden = false;
+  if (list.some((r) => typeof r.status === "number" && r.status > 0)) {
+    store.authRequired = list.some((r) => r.status === 401);
+    store.accessForbidden = list.some((r) => r.status === 403);
   }
 }
 

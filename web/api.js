@@ -1,4 +1,5 @@
 const PROBE_TIMEOUT_MS = 6_000;
+const READ_TIMEOUT_MS = 15_000;
 
 async function request(method, path, body, options = {}) {
   const { timeoutMs = null, ...fetchOpts } = options;
@@ -45,28 +46,28 @@ function accountPath(id, suffix = "") {
   return `/api/accounts/${encodeURIComponent(id)}${suffix}`;
 }
 
-export function getOverview() {
-  return request("GET", "/api/overview");
+export function getOverview(options = {}) {
+  return request("GET", "/api/overview", undefined, { timeoutMs: READ_TIMEOUT_MS, ...options });
 }
 
-export function getAccounts() {
-  return request("GET", "/api/accounts");
+export function getAccounts(options = {}) {
+  return request("GET", "/api/accounts", undefined, { timeoutMs: READ_TIMEOUT_MS, ...options });
 }
 
-export function getLogs(limit = 100) {
-  return request("GET", `/api/logs?limit=${limit}`);
+export function getLogs(limit = 100, options = {}) {
+  return request("GET", `/api/logs?limit=${limit}`, undefined, { timeoutMs: READ_TIMEOUT_MS, ...options });
 }
 
-export function getAnalytics(range = "24h") {
-  return request("GET", `/api/analytics?range=${encodeURIComponent(range)}`);
+export function getAnalytics(range = "24h", options = {}) {
+  return request("GET", `/api/analytics?range=${encodeURIComponent(range)}`, undefined, { timeoutMs: READ_TIMEOUT_MS, ...options });
 }
 
 export function getModels(options = {}) {
   return request("GET", "/v1/models", undefined, { timeoutMs: PROBE_TIMEOUT_MS, ...options });
 }
 
-export function getSettings() {
-  return request("GET", "/api/settings");
+export function getSettings(options = {}) {
+  return request("GET", "/api/settings", undefined, { timeoutMs: READ_TIMEOUT_MS, ...options });
 }
 
 export function patchSettings(patch) {

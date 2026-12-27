@@ -283,6 +283,47 @@ test("R2-3 sharePct uses BigInt total so two MAX_SAFE_INTEGER models yield 50% e
   assert.equal(report.byModel.reduce((s, r) => s + r.sharePct, 0) <= 100, true);
 });
 
+test("R3 final polish: Unicode email, 121-char model keys, BigInt multi-log ratios, and 1/1250 rounding", () => {
+  const nowMs = Date.parse("2026-12-27T12:30:00.000Z");
+  const unicodeAcc = [makeAccount("acc-idn", "ops@bücher.example", 10)];
+  const unicodeReport = computeAnalyticsReport([], unicodeAcc, "24h", nowMs);
+  assert.equal(unicodeReport.byAccount[0]?.alias, "[redacted-email]");
+
+  const prefix120 = `m-${"x".repeat(118)}`;
+  const longModelReport = computeAnalyticsReport(
+    [
+      makeLog({ id: 401, timestamp: "2026-12-27T12:10:00.000Z", model: `${prefix120}A` }),
+      makeLog({ id: 402, timestamp: "2026-12-27T12:11:00.000Z", model: `${prefix120}B` }),
+    ],
+    unicodeAcc,
+    "24h",
+    nowMs,
+  );
+  assert.equal(longModelReport.byModel.length, 2);
+
+  const ratioReport = computeAnalyticsReport(
+    [
+      makeLog({ id: 410, timestamp: "2026-12-27T12:10:00.000Z", model: "model-a", promptTokens: Number.MAX_SAFE_INTEGER, completionTokens: 0, totalTokens: Number.MAX_SAFE_INTEGER }),
+      makeLog({ id: 411, timestamp: "2026-12-27T12:11:00.000Z", model: "model-a", promptTokens: Number.MAX_SAFE_INTEGER, completionTokens: 0, totalTokens: Number.MAX_SAFE_INTEGER }),
+      makeLog({ id: 412, timestamp: "2026-12-27T12:12:00.000Z", model: "model-b", promptTokens: Number.MAX_SAFE_INTEGER, completionTokens: 0, totalTokens: Number.MAX_SAFE_INTEGER }),
+    ],
+    unicodeAcc,
+    "24h",
+    nowMs,
+  );
+  assert.equal(ratioReport.byModel[0]?.model, "model-a");
+  assert.equal(ratioReport.byModel[0]?.sharePct, 66.67);
+  assert.equal(ratioReport.byModel[1]?.model, "model-b");
+  assert.equal(ratioReport.byModel[1]?.sharePct, 33.33);
+
+  const manyLogs = Array.from({ length: 1250 }, (_, i) =>
+    makeLog({ id: 1000 + i, timestamp: "2026-12-27T12:10:00.000Z", model: `m-${i}`, promptTokens: 1, completionTokens: 0, totalTokens: 1 }),
+  );
+  const manyReport = computeAnalyticsReport(manyLogs, unicodeAcc, "24h", nowMs);
+  assert.equal(manyReport.byModel[0]?.sharePct, 0.08);
+  assert.equal(manyReport.byModel.reduce((s, r) => s + r.sharePct, 0) > 0, true);
+});
+
 test("B7 account named (unassigned) does not collide with unassigned routing failures", () => {
   const nowMs = Date.parse("2026-12-27T12:30:00.000Z");
   const accounts = [makeAccount("acc-literal", "(unassigned)", 10)];

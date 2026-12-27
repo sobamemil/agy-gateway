@@ -52,7 +52,7 @@ export const BUCKET_FALLBACK_PRICING: ReadonlyMap<ResolvedBucket, ModelPricing> 
 
 const LIFECYCLE_STATUSES: ReadonlySet<string> = new Set(["acp_started", "acp_ended", "acp_exit"]);
 const CATALOG_BUCKETS: ReadonlyMap<string, ResolvedBucket> = new Map(MODEL_CATALOG.map((entry) => [entry.id, entry.bucket]));
-const EMAIL_PATTERN = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+const EMAIL_PATTERN = /[^\s@"'<>()]+@[^\s@"'<>()]+\.[^\s@"'<>()]{2,}/gu;
 const SHORT_BEARER_PATTERN = /\bBearer\s+\S+/gi;
 const HOUR_MS = 3_600_000;
 const DAY_MS = 86_400_000;
@@ -67,7 +67,7 @@ interface MutableBucket {
 }
 interface MutableModel {
   readonly model: string; readonly bucket: ResolvedBucket;
-  requests: number; errors: number; totalTokens: number; cacheReadTokens: number;
+  requests: number; errors: number; totalTokens: number; exactTokens: bigint; cacheReadTokens: number;
   latencySum: number; latencyCount: number; estimatedSavedUsd: number;
 }
 interface MutableAccount {
@@ -259,15 +259,17 @@ function recordLog(acc: Accumulator, log: RequestLog, stamp: number): void {
   point.estimatedSavedUsd = roundUsd(safeAdd(point.estimatedSavedUsd, cost.estimatedUsd, MAX_USD_CAP));
 
   const rawModel = log.model && log.model.trim().length > 0 ? log.model.trim() : "unknown";
-  const safeModel = sanitizeLabel(rawModel, MAX_MODEL_LABEL_LEN);
-  const m = acc.models.get(safeModel) ?? { model: safeModel, bucket: resolveBucket(rawModel, log.bucket), requests: 0, errors: 0, totalTokens: 0, cacheReadTokens: 0, latencySum: 0, latencyCount: 0, estimatedSavedUsd: 0 };
+  const modelKey = redactSecrets(rawModel).replace(SHORT_BEARER_PATTERN, "Bearer [redacted]").replace(EMAIL_PATTERN, "[redacted-email]");
+  const safeModel = truncateCodePoints(modelKey, MAX_MODEL_LABEL_LEN);
+  const m = acc.models.get(modelKey) ?? { model: safeModel, bucket: resolveBucket(rawModel, log.bucket), requests: 0, errors: 0, totalTokens: 0, exactTokens: 0n, cacheReadTokens: 0, latencySum: 0, latencyCount: 0, estimatedSavedUsd: 0 };
   m.requests = safeAdd(m.requests, 1);
   if (isError) m.errors = safeAdd(m.errors, 1);
   m.totalTokens = safeAdd(m.totalTokens, total);
+  m.exactTokens += BigInt(total);
   m.cacheReadTokens = safeAdd(m.cacheReadTokens, cacheRead);
   m.estimatedSavedUsd = safeAdd(m.estimatedSavedUsd, cost.estimatedUsd, MAX_USD_CAP);
   if (latency !== null) { m.latencySum = safeAdd(m.latencySum, latency); m.latencyCount += 1; }
-  acc.models.set(safeModel, m);
+  acc.models.set(modelKey, m);
 
   const target = resolveAccountTarget(acc, log);
   const a = acc.accounts.get(target.key) ?? { accountId: target.accountId, alias: target.alias, requests: 0, success: 0, errors: 0, totalTokens: 0, cacheReadTokens: 0, stickyReuseCount: 0, latencySum: 0, latencyCount: 0, estimatedSavedUsd: 0 };
@@ -283,24 +285,25 @@ function recordLog(acc: Accumulator, log: RequestLog, stamp: number): void {
 }
 
 function finalizeModels(map: Map<string, MutableModel>): AnalyticsModelRow[] {
-  const entries = [...map.values()];
-  const totalTokensBig = entries.reduce((sum, m) => sum + BigInt(m.totalTokens), 0n);
+  const entries = [...map.values()].sort((a, b) => {
+    if (b.exactTokens !== a.exactTokens) return b.exactTokens > a.exactTokens ? 1 : -1;
+    return b.requests - a.requests || a.model.localeCompare(b.model);
+  });
+  const totalTokensBig = entries.reduce((sum, m) => sum + m.exactTokens, 0n);
   const totalRequestsBig = entries.reduce((sum, m) => sum + BigInt(m.requests), 0n);
-  return entries
-    .map((m) => {
-      const sharePct = totalTokensBig > 0n
-        ? Number((BigInt(m.totalTokens) * 1000n) / totalTokensBig) / 10
-        : totalRequestsBig > 0n
-          ? Number((BigInt(m.requests) * 1000n) / totalRequestsBig) / 10
-          : 0;
-      return {
-        model: m.model, bucket: m.bucket, requests: m.requests, errors: m.errors,
-        totalTokens: m.totalTokens, cacheReadTokens: m.cacheReadTokens,
-        avgLatencyMs: avgOrNull(m.latencySum, m.latencyCount), estimatedSavedUsd: roundUsd(m.estimatedSavedUsd),
-        sharePct: roundPct(sharePct),
-      };
-    })
-    .sort((a, b) => b.totalTokens - a.totalTokens || b.requests - a.requests || a.model.localeCompare(b.model));
+  return entries.map((m) => {
+    const sharePct = totalTokensBig > 0n
+      ? Number((m.exactTokens * 10000n + totalTokensBig / 2n) / totalTokensBig) / 100
+      : totalRequestsBig > 0n
+        ? Number((BigInt(m.requests) * 10000n + totalRequestsBig / 2n) / totalRequestsBig) / 100
+        : 0;
+    return {
+      model: m.model, bucket: m.bucket, requests: m.requests, errors: m.errors,
+      totalTokens: m.totalTokens, cacheReadTokens: m.cacheReadTokens,
+      avgLatencyMs: avgOrNull(m.latencySum, m.latencyCount), estimatedSavedUsd: roundUsd(m.estimatedSavedUsd),
+      sharePct: roundPct(sharePct),
+    };
+  });
 }
 
 function finalizeAccounts(map: Map<string, MutableAccount>): AnalyticsAccountRow[] {

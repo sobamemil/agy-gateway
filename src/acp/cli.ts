@@ -16,6 +16,7 @@ import {
   resolveGatewayBaseUrl,
   validateGatewayUrl,
 } from "./daemon-client.js";
+import { createAcpResponseNormalizer, pipeNdjsonStream } from "./protocol-normalize.js";
 import type { AcpSelection } from "./selection.js";
 
 const BUCKETS: ReadonlySet<string> = new Set(["auto", "gemini", "3p"]);
@@ -24,6 +25,7 @@ interface AcpOptionArguments {
   readonly bucket: RoutingBucket;
   readonly extraArgs: readonly string[];
   readonly help: boolean;
+  readonly legacyModels: boolean;
   readonly version: boolean;
 }
 
@@ -33,11 +35,16 @@ export function parseAcpOptionArguments(
   const extraArgs: string[] = [];
   let bucket: RoutingBucket = "auto";
   let help = false;
+  let legacyModels = false;
   let version = false;
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
     if (argument === "--version" || argument === "-v") {
       version = true;
+      continue;
+    }
+    if (argument === "--legacy-models") {
+      legacyModels = true;
       continue;
     }
     if (argument === "--bucket") {
@@ -65,7 +72,7 @@ export function parseAcpOptionArguments(
     }
     extraArgs.push(argument);
   }
-  return { ok: true, value: { bucket, extraArgs, help, version } };
+  return { ok: true, value: { bucket, extraArgs, help, legacyModels, version } };
 }
 
 export function resolveDbPath(env: NodeJS.ProcessEnv = process.env, hostHome: string = homedir()): string {
@@ -123,10 +130,14 @@ function installPreSpawnSignalFlag(): { readonly wasSignalled: () => boolean; re
 function printUsage(): void {
   process.stdout.write(
     [
-      "Usage: agy-gateway-acp [--bucket auto|gemini|3p] [extra agy acp args...]",
+      "Usage: agy-gateway-acp [--bucket auto|gemini|3p] [--legacy-models] [extra agy acp args...]",
       "",
       "Selects an eligible agy account through the local agy-gateway router and spawns",
       "the unmodified official `agy --no-server acp` with that account's isolated HOME.",
+      "",
+      "Options:",
+      "  --legacy-models  Pass stdio through unchanged and keep deprecated result.models",
+      "                   when configOptions already advertises models.",
       "",
     ].join("\n"),
   );
@@ -163,6 +174,7 @@ interface SpawnChildInput {
   readonly bucket: RoutingBucket;
   readonly sessionId: string;
   readonly extraArgs: readonly string[];
+  readonly legacyModels: boolean;
   readonly proxyUrl: string | null;
   readonly baseUrl: string;
   readonly authToken: string | null;
@@ -176,9 +188,37 @@ async function spawnAndTrackChild(input: SpawnChildInput): Promise<number> {
   const binary = resolveAgyBinary(process.env);
   const env = buildIsolatedEnv({ homePath: input.account.homePath, proxyUrl: input.proxyUrl }, process.env);
   const startedAtMs = Date.now();
-  const child = spawn(binary, ["--no-server", "acp", ...input.extraArgs], { env, stdio: "inherit" });
+  const child = spawn(binary, ["--no-server", "acp", ...input.extraArgs], {
+    env,
+    stdio: input.legacyModels ? "inherit" : ["pipe", "pipe", "inherit"],
+  });
   input.detachPreSpawn();
   const removeSignalHandlers = installSignalForwarding(child);
+  const stdinAbort = new AbortController();
+  const stdoutAbort = new AbortController();
+  const normalizer = createAcpResponseNormalizer({ keepLegacyModels: input.legacyModels });
+  const pipeTasks: Promise<void>[] = [];
+  if (!input.legacyModels && child.stdin !== null && child.stdout !== null) {
+    pipeTasks.push(
+      pipeNdjsonStream(
+        process.stdin,
+        child.stdin,
+        (line) => {
+          normalizer.trackClientLine(line);
+          return line;
+        },
+        { endTarget: true, signal: stdinAbort.signal },
+      ).catch(() => undefined),
+    );
+    pipeTasks.push(
+      pipeNdjsonStream(
+        child.stdout,
+        process.stdout,
+        (line) => normalizer.normalizeAgentLine(line),
+        { endTarget: false, signal: stdoutAbort.signal },
+      ).catch(() => undefined),
+    );
+  }
   const startEvent = new Promise<void>((resolveStart) => {
     child.once("spawn", () => {
       input.onSpawn();
@@ -198,6 +238,11 @@ async function spawnAndTrackChild(input: SpawnChildInput): Promise<number> {
     child.once("error", () => resolveStart());
   });
   const exit = await awaitChildExit(child);
+  stdinAbort.abort();
+  if (exit.error !== null) {
+    stdoutAbort.abort();
+  }
+  await Promise.all(pipeTasks);
   removeSignalHandlers();
   await startEvent;
   if (exit.error !== null) {
@@ -228,6 +273,7 @@ function printSelectionError(selection: Extract<AcpSelection, { ok: false }>): n
 interface CliLaunchContext {
   readonly bucket: RoutingBucket;
   readonly extraArgs: readonly string[];
+  readonly legacyModels: boolean;
   readonly authToken: string | null;
   readonly gatewayUrl: { readonly baseUrl: string; readonly loopback: boolean };
   readonly dbPath: string;
@@ -264,6 +310,7 @@ function resolveCliLaunchContext(
     value: {
       bucket: parsed.value.bucket,
       extraArgs: parsed.value.extraArgs,
+      legacyModels: parsed.value.legacyModels,
       authToken: auth.token,
       gatewayUrl,
       dbPath: resolveDbPath(),
@@ -276,7 +323,7 @@ async function runAcpMultiplexer(argv: readonly string[]): Promise<number> {
   if (!resolved.ok) {
     return resolved.exitCode;
   }
-  const { bucket, extraArgs, authToken, gatewayUrl, dbPath } = resolved.value;
+  const { bucket, extraArgs, legacyModels, authToken, gatewayUrl, dbPath } = resolved.value;
   const sessionId = randomUUID();
   const selection = await resolveAcpSelection(gatewayUrl, bucket, sessionId, authToken);
   if (!selection.ok) {
@@ -315,6 +362,7 @@ async function runAcpMultiplexer(argv: readonly string[]): Promise<number> {
       bucket,
       sessionId,
       extraArgs,
+      legacyModels,
       proxyUrl: proxy.proxyUrl,
       baseUrl: gatewayUrl.baseUrl,
       authToken,

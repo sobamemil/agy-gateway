@@ -78,6 +78,14 @@ test("ACP CLI: module import guard, --version, --help, and invalid --bucket exit
   if (parsed.ok) {
     assert.equal(parsed.value.version, true);
     assert.equal(parsed.value.bucket, "3p");
+    assert.equal(parsed.value.legacyModels, false);
+  }
+  const legacyParsed = parseAcpOptionArguments(["--legacy-models", "--bucket=gemini", "--sandbox"]);
+  assert.equal(legacyParsed.ok, true);
+  if (legacyParsed.ok) {
+    assert.equal(legacyParsed.value.legacyModels, true);
+    assert.equal(legacyParsed.value.bucket, "gemini");
+    assert.deepEqual(legacyParsed.value.extraArgs, ["--sandbox"]);
   }
   assert.match(resolveDbPath({ AGY_GATEWAY_DB_PATH: "/tmp/custom.db" }), /custom\.db$/);
   const version = await runAcpCli(["--version"], baseEnv, "");
@@ -90,6 +98,7 @@ test("ACP CLI: module import guard, --version, --help, and invalid --bucket exit
   const help = await runAcpCli(["--help"], baseEnv, "");
   assert.equal(help.code, 0);
   assert.match(help.stdout, /Usage: agy-gateway-acp/);
+  assert.match(help.stdout, /--legacy-models/);
   assert.equal(help.stderr, "");
   const invalid = await runAcpCli(["--bucket", "nope"], baseEnv, "");
   assert.equal(invalid.code, 2);

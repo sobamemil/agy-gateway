@@ -190,7 +190,7 @@ agy-gateway-acp --version
 
 `--bucket` defaults to `auto`. The wrapper reserves an account from the daemon, checks local SQLite for an optional proxy URL, strips inherited gateway and secret variables, and launches `agy --no-server acp` with that account's isolated `HOME` and XDG directories. It fails closed on daemon errors, redirects, timeouts, or unconfirmed reservations.
 
-By default, `agy-gateway-acp` omits deprecated `result.models` on `session/new` and `session/load` responses when `result.configOptions` already advertises base models (`category: "model"`) and `thought_level`. Modern ACP harnesses then show clean base models with a separate thinking selector instead of duplicate suffixed model entries. Pass `--legacy-models` to pass stdio through unchanged and keep `result.models`.
+By default, `agy-gateway-acp` omits deprecated `result.models` on `session/new` and `session/load` responses when `result.configOptions` already provides a non-empty `select` option with `category: "model"`. Modern ACP harnesses then show clean base models with a separate thinking selector instead of duplicate suffixed model entries. Pass `--legacy-models` to pass stdio through unchanged and keep `result.models`.
 
 ## Architecture
 

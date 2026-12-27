@@ -3,7 +3,7 @@ import { StringDecoder } from "node:string_decoder";
 
 export const MAX_LINE_BYTES = 16 * 1024 * 1024;
 
-const IGNORABLE_PIPE_ERROR_CODES: ReadonlySet<string> = new Set(["EPIPE", "ERR_STREAM_DESTROYED"]);
+const IGNORABLE_PIPE_ERROR_CODES: ReadonlySet<string> = new Set(["EPIPE", "ERR_STREAM_DESTROYED", "ECONNRESET"]);
 
 export interface PipeNdjsonOptions {
   readonly endTarget?: boolean;
@@ -17,7 +17,7 @@ interface LineParserState {
   passthrough: boolean;
 }
 
-function isIgnorablePipeError(error: unknown): boolean {
+export function isIgnorablePipeError(error: unknown): boolean {
   if (typeof error !== "object" || error === null || !("code" in error)) {
     return false;
   }
@@ -119,6 +119,7 @@ export function pipeNdjsonStream(
       source.off("data", onData);
       source.off("end", onEnd);
       source.off("error", onPipeError);
+      source.pause();
       target.off("drain", onDrain);
       target.off("close", onTargetClose);
       target.off("error", onPipeError);
@@ -197,7 +198,6 @@ export function pipeNdjsonStream(
     };
     const onTargetClose = (): void => settle();
     const onAbort = (): void => {
-      source.pause();
       settle();
     };
     if (signal?.aborted) {

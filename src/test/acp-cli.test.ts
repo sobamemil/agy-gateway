@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { chmodSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -199,4 +200,188 @@ test("ACP CLI: fails closed without spawning agy when the daemon is unreachable 
   assert.equal(result.stderr.includes("ExperimentalWarning"), false);
   assert.equal(harness.fake.readCalls().length, callsBefore, "must never spawn agy when daemon is unreachable");
   assert.equal((await acpLogs(harness)).length, logsBefore, "unreachable daemon receives no lifecycle events");
+});
+
+function writeFakeAgyScript(root: string, name: string, source: string): string {
+  const scriptPath = join(root, name);
+  writeFileSync(scriptPath, `#!/usr/bin/env node\n${source}\n`, "utf8");
+  chmodSync(scriptPath, 0o755);
+  return scriptPath;
+}
+
+const FAKE_ACP_SESSION_SCRIPT = `
+const readline = require("node:readline");
+const rl = readline.createInterface({ input: process.stdin });
+const result = {
+  sessionId: "sess-cli-test",
+  models: {
+    currentModelId: "gemini-4-neon-high",
+    availableModels: [
+      { modelId: "gemini-4-neon-high", name: "Gemini Neon (High)" },
+      { modelId: "gemini-4-neon-medium", name: "Gemini Neon (Medium)" }
+    ]
+  },
+  modes: { currentModeId: "default", availableModes: [{ id: "default", name: "Default" }] },
+  configOptions: [
+    {
+      id: "model",
+      name: "Model",
+      category: "model",
+      type: "select",
+      currentValue: "gemini-4-neon",
+      options: [
+        { value: "gemini-4-neon", name: "Gemini Neon" },
+        { value: "gemini-4-carbon", name: "Gemini Carbon" }
+      ]
+    },
+    {
+      id: "thought_level",
+      name: "Thinking Level",
+      category: "thought_level",
+      type: "select",
+      currentValue: "high",
+      options: [
+        { value: "low", name: "Low" },
+        { value: "medium", name: "Medium" },
+        { value: "high", name: "High" }
+      ]
+    }
+  ]
+};
+rl.on("line", (line) => {
+  const req = JSON.parse(line);
+  if (req.method === "session/new") {
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: req.id, result }) + "\\n");
+  }
+});
+`;
+
+async function activeRequestCount(harness: TestHarness): Promise<number> {
+  const response = await harness.http("/api/overview");
+  assert.equal(response.status, 200);
+  return (response.body as { activeRequests: number }).activeRequests;
+}
+
+test("ACP CLI: default mode strips result.models and --legacy-models preserves it via dist/acp/cli.js", async () => {
+  const harness = await harnessPromise;
+  const fakeBinary = writeFakeAgyScript(harness.root, "fake-agy-acp-models", FAKE_ACP_SESSION_SCRIPT);
+  const env = { ...cliEnvironment(harness, harness.baseUrl), AGY_BIN: fakeBinary };
+  const request = '{"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":"/tmp","mcpServers":[]}}\n';
+  const logsBefore = (await acpLogs(harness)).length;
+
+  const normalized = await runAcpCli(["--bucket", "gemini"], env, request);
+  assert.equal(normalized.code, 0, normalized.stderr);
+  const normalizedMsg = JSON.parse(normalized.stdout.trim()) as { id: number; result: Record<string, unknown> };
+  assert.equal(normalizedMsg.id, 1);
+  assert.equal(Object.prototype.hasOwnProperty.call(normalizedMsg.result, "models"), false);
+  assert.equal(Array.isArray(normalizedMsg.result.configOptions), true);
+  assert.equal((normalizedMsg.result.configOptions as unknown[]).length, 2);
+
+  const legacy = await runAcpCli(["--bucket", "gemini", "--legacy-models"], env, request);
+  assert.equal(legacy.code, 0, legacy.stderr);
+  const legacyMsg = JSON.parse(legacy.stdout.trim()) as {
+    id: number;
+    result: { models?: { availableModels?: unknown[] } };
+  };
+  assert.equal(legacyMsg.id, 1);
+  assert.equal(Array.isArray(legacyMsg.result.models?.availableModels), true);
+  assert.equal(legacyMsg.result.models?.availableModels?.length, 2);
+
+  assert.equal((await acpLogs(harness)).length, logsBefore + 2);
+  assert.equal(await activeRequestCount(harness), 0);
+});
+
+test("ACP CLI: exits promptly on early child exit with open stdin and delivers session_end", async () => {
+  const harness = await harnessPromise;
+  const fakeBinary = writeFakeAgyScript(harness.root, "fake-agy-early-exit", "process.exit(7);");
+  const env = { ...cliEnvironment(harness, harness.baseUrl), AGY_BIN: fakeBinary };
+  const logsBefore = (await acpLogs(harness)).length;
+
+  const child = spawn(process.execPath, [ACP_CLI_PATH, "--bucket", "gemini"], {
+    env,
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  let stderr = "";
+  child.stderr.setEncoding("utf8");
+  child.stderr.on("data", (chunk: string) => {
+    stderr += chunk;
+  });
+
+  try {
+    const exitCode = await new Promise<number | null>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        child.kill("SIGKILL");
+        reject(new Error(`agy-gateway-acp hung with open stdin; stderr=${stderr}`));
+      }, 5000);
+      child.once("close", (code: number | null) => {
+        clearTimeout(timer);
+        resolve(code);
+      });
+    });
+    assert.equal(exitCode, 7, stderr);
+  } finally {
+    if (!child.stdin.destroyed && !child.stdin.writableEnded) {
+      child.stdin.end();
+    }
+  }
+
+  const logsAfter = await acpLogs(harness);
+  assert.equal(logsAfter.length, logsBefore + 1);
+  assert.equal(logsAfter[0].status, "error");
+  assert.equal(await activeRequestCount(harness), 0);
+});
+
+test("ACP CLI: handles early parent stdout close (EPIPE) without crashing and delivers session_end", async () => {
+  const harness = await harnessPromise;
+  const burstScript = [
+    'process.stdout.on("error", () => process.exit(0));',
+    'const chunk = JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: { pad: "x".repeat(65536) } }) + "\\n";',
+    'for (let index = 0; index < 16; index += 1) { process.stdout.write(chunk); }',
+    'setTimeout(() => process.exit(0), 50);',
+  ].join("\n");
+  const fakeBinary = writeFakeAgyScript(harness.root, "fake-agy-stdout-burst", burstScript);
+  const env = { ...cliEnvironment(harness, harness.baseUrl), AGY_BIN: fakeBinary };
+  const logsBefore = (await acpLogs(harness)).length;
+
+  const child = spawn(process.execPath, [ACP_CLI_PATH, "--bucket", "gemini"], {
+    env,
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  let stderr = "";
+  let stdoutDestroyed = false;
+  child.stderr.setEncoding("utf8");
+  child.stderr.on("data", (chunk: string) => {
+    stderr += chunk;
+  });
+  child.stdout.on("data", () => {
+    if (!stdoutDestroyed) {
+      stdoutDestroyed = true;
+      child.stdout.destroy();
+    }
+  });
+
+  try {
+    const exitCode = await new Promise<number | null>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        child.kill("SIGKILL");
+        reject(new Error(`agy-gateway-acp hung after stdout destroy; stderr=${stderr}`));
+      }, 5000);
+      child.once("close", (code: number | null) => {
+        clearTimeout(timer);
+        resolve(code);
+      });
+    });
+    assert.equal(stdoutDestroyed, true, "expected parent to destroy stdout on first chunk");
+    assert.equal(exitCode, 0, stderr);
+    assert.equal(/uncaughtException|ERR_UNHANDLED_ERROR|Unhandled 'error'/iu.test(stderr), false, stderr);
+  } finally {
+    if (!child.stdin.destroyed && !child.stdin.writableEnded) {
+      child.stdin.end();
+    }
+  }
+
+  const logsAfter = await acpLogs(harness);
+  assert.equal(logsAfter.length, logsBefore + 1);
+  assert.equal(logsAfter[0].status, "success");
+  assert.equal(await activeRequestCount(harness), 0);
 });

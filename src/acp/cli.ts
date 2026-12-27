@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import type { Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { buildIsolatedEnv, resolveAgyBinary } from "../cli/agy-env.js";
 import { redactAndTrim, redactedErrorMessage } from "../core/redact.js";
@@ -16,7 +17,7 @@ import {
   resolveGatewayBaseUrl,
   validateGatewayUrl,
 } from "./daemon-client.js";
-import { createAcpResponseNormalizer, pipeNdjsonStream } from "./protocol-normalize.js";
+import { createAcpResponseNormalizer, isIgnorablePipeError, pipeNdjsonStream } from "./protocol-normalize.js";
 import type { AcpSelection } from "./selection.js";
 
 const BUCKETS: ReadonlySet<string> = new Set(["auto", "gemini", "3p"]);
@@ -184,6 +185,26 @@ interface SpawnChildInput {
   readonly detachPreSpawn: () => void;
 }
 
+function attachTeardownErrorGuard(stream: Writable, label: string): () => void {
+  const onError = (error: unknown): void => {
+    if (isIgnorablePipeError(error)) {
+      return;
+    }
+    process.stderr.write(`[agy-gateway-acp] ${label} stream error: ${redactedErrorMessage(error, 200)}\n`);
+  };
+  stream.on("error", onError);
+  return () => {
+    stream.off("error", onError);
+  };
+}
+
+function releaseStdinForExit(): void {
+  process.stdin.pause();
+  if ("unref" in process.stdin && typeof process.stdin.unref === "function") {
+    process.stdin.unref();
+  }
+}
+
 async function spawnAndTrackChild(input: SpawnChildInput): Promise<number> {
   const binary = resolveAgyBinary(process.env);
   const env = buildIsolatedEnv({ homePath: input.account.homePath, proxyUrl: input.proxyUrl }, process.env);
@@ -194,6 +215,9 @@ async function spawnAndTrackChild(input: SpawnChildInput): Promise<number> {
   });
   input.detachPreSpawn();
   const removeSignalHandlers = installSignalForwarding(child);
+  const removeStdoutGuard = input.legacyModels ? undefined : attachTeardownErrorGuard(process.stdout, "stdout");
+  const removeChildStdinGuard =
+    !input.legacyModels && child.stdin !== null ? attachTeardownErrorGuard(child.stdin, "child stdin") : undefined;
   const stdinAbort = new AbortController();
   const stdoutAbort = new AbortController();
   const normalizer = createAcpResponseNormalizer({ keepLegacyModels: input.legacyModels });
@@ -237,28 +261,38 @@ async function spawnAndTrackChild(input: SpawnChildInput): Promise<number> {
     });
     child.once("error", () => resolveStart());
   });
-  const exit = await awaitChildExit(child);
-  stdinAbort.abort();
-  if (exit.error !== null) {
-    stdoutAbort.abort();
+  try {
+    const exit = await awaitChildExit(child);
+    stdinAbort.abort();
+    if (exit.error !== null) {
+      stdoutAbort.abort();
+    }
+    await Promise.all(pipeTasks);
+    removeSignalHandlers();
+    await startEvent;
+    if (exit.error !== null) {
+      await input.onReleaseIfUnspawned();
+      process.stderr.write(`[agy-gateway-acp] failed to start agy for account "${input.account.alias}": ${exit.error}\n`);
+      return 1;
+    }
+    const exitCode = exit.code ?? 1;
+    const durationMs = Math.max(0, Date.now() - startedAtMs);
+    input.onTerminateSent();
+    await postAcpEvent(
+      input.baseUrl,
+      { event: "session_end", sessionId: input.sessionId, accountId: input.account.id, bucket: input.bucket, exitCode, durationMs },
+      input.authToken,
+    );
+    return exitCode;
+  } finally {
+    removeSignalHandlers();
+    stdinAbort.abort();
+    if (!input.legacyModels) {
+      releaseStdinForExit();
+    }
+    removeChildStdinGuard?.();
+    removeStdoutGuard?.();
   }
-  await Promise.all(pipeTasks);
-  removeSignalHandlers();
-  await startEvent;
-  if (exit.error !== null) {
-    await input.onReleaseIfUnspawned();
-    process.stderr.write(`[agy-gateway-acp] failed to start agy for account "${input.account.alias}": ${exit.error}\n`);
-    return 1;
-  }
-  const exitCode = exit.code ?? 1;
-  const durationMs = Math.max(0, Date.now() - startedAtMs);
-  input.onTerminateSent();
-  await postAcpEvent(
-    input.baseUrl,
-    { event: "session_end", sessionId: input.sessionId, accountId: input.account.id, bucket: input.bucket, exitCode, durationMs },
-    input.authToken,
-  );
-  return exitCode;
 }
 
 function printSelectionError(selection: Extract<AcpSelection, { ok: false }>): number {

@@ -1,4 +1,9 @@
-export { MAX_LINE_BYTES, pipeNdjsonStream, type PipeNdjsonOptions } from "./ndjson-pipe.js";
+export {
+  isIgnorablePipeError,
+  MAX_LINE_BYTES,
+  pipeNdjsonStream,
+  type PipeNdjsonOptions,
+} from "./ndjson-pipe.js";
 
 export const MAX_TRACKED_REQUEST_IDS = 256;
 

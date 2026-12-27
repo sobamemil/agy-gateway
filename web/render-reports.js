@@ -160,7 +160,7 @@ export function renderReports() {
   const slot = document.getElementById("reports-slot");
   if (!slot) return;
   const toolbar = buildToolbar();
-  const report = store.analyticsReport;
+  const report = store.analyticsReport && store.analyticsReport.range === store.analyticsRange ? store.analyticsReport : null;
   if (store.analyticsLoading && !report) {
     clear(slot, toolbar, buildSkeleton());
     return;
@@ -177,7 +177,11 @@ export function renderReports() {
     );
     return;
   }
-  if (!report || report.summary.totalRequests === 0) {
+  if (!report) {
+    clear(slot, toolbar, buildSkeleton());
+    return;
+  }
+  if (report.summary.totalRequests === 0) {
     const chartCard = report
       ? h("section", { class: "chart-card" }, h("h3", { class: "chart-card__title", text: "시간별 추이" }), buildReportChart(report.timeseries, store.analyticsMetric))
       : null;

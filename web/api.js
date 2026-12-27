@@ -1,14 +1,30 @@
+const DEFAULT_TIMEOUT_MS = 15_000;
+const PROBE_TIMEOUT_MS = 6_000;
+
 async function request(method, path, body, options = {}) {
-  const init = { method, headers: { accept: "application/json" }, ...options };
+  const { timeoutMs = DEFAULT_TIMEOUT_MS, ...fetchOpts } = options;
+  const init = { method, headers: { accept: "application/json", ...(fetchOpts.headers ?? {}) }, ...fetchOpts };
   if (body !== undefined) {
     init.headers["content-type"] = "application/json";
     init.body = JSON.stringify(body);
   }
+  const canAbort = typeof AbortController === "function" && Number.isFinite(timeoutMs) && timeoutMs > 0;
+  const controller = canAbort && !init.signal ? new AbortController() : null;
+  let timer = null;
+  if (controller) {
+    init.signal = controller.signal;
+    timer = setTimeout(() => controller.abort(), timeoutMs);
+  }
   let response;
   try {
     response = await fetch(path, init);
-  } catch {
-    return { ok: false, status: 0, data: {} };
+  } catch (err) {
+    const aborted = err && typeof err === "object" && err.name === "AbortError";
+    return { ok: false, status: 0, timedOut: Boolean(aborted), data: {} };
+  } finally {
+    if (timer !== null) {
+      clearTimeout(timer);
+    }
   }
   let data = {};
   try {
@@ -17,7 +33,7 @@ async function request(method, path, body, options = {}) {
   } catch {
     data = {};
   }
-  return { ok: response.ok, status: response.status, data };
+  return { ok: response.ok, status: response.status, timedOut: false, data };
 }
 
 function accountPath(id, suffix = "") {
@@ -40,8 +56,8 @@ export function getAnalytics(range = "24h") {
   return request("GET", `/api/analytics?range=${encodeURIComponent(range)}`);
 }
 
-export function getModels() {
-  return request("GET", "/v1/models");
+export function getModels(options = {}) {
+  return request("GET", "/v1/models", undefined, { timeoutMs: PROBE_TIMEOUT_MS, ...options });
 }
 
 export function getSettings() {
@@ -89,10 +105,10 @@ export function importHostAccount() {
   return request("POST", "/api/accounts/import-host");
 }
 
-export function checkHealth() {
-  return request("GET", "/health");
+export function checkHealth(options = {}) {
+  return request("GET", "/health", undefined, { timeoutMs: PROBE_TIMEOUT_MS, ...options });
 }
 
-export function probeAcpRoute() {
-  return request("GET", "/api/router/select?interface=acp&bucket=auto");
+export function probeAcpRoute(options = {}) {
+  return request("GET", "/api/router/select?interface=acp&bucket=auto", undefined, { timeoutMs: PROBE_TIMEOUT_MS, ...options });
 }

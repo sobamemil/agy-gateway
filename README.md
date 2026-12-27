@@ -27,7 +27,7 @@ OpenAI clients (curl, SDKs)        ACP clients (agy-gateway-acp)
 - Isolated-account warm `agy server` reuse with idle shutdown. Host-mode accounts are never started or stopped by the warm manager.
 - Sleep-aware SSE idle watchdog. Host sleep and clock jumps rebase the silence timer instead of aborting the stream.
 - `agy-gateway-acp` multiplexer. Selects an account through the daemon and launches `agy --no-server acp` with that account's isolated HOME.
-- Analytics and cost-savings API (`GET /api/analytics?range=24h|7d|30d`) with pure SQLite aggregation, reference public API USD-per-1M-token estimates (explicitly labelled as estimates, not actual billing), P50/P95 latency percentiles, model share breakdowns, and per-account performance rows.
+- Analytics and cost-savings API (`GET /api/analytics?range=24h|7d|30d`) with SQLite-backed log storage with TypeScript analytics aggregation, reference public API USD-per-1M-token estimates (explicitly labelled as estimates, not actual billing), P50/P95 latency percentiles, model share breakdowns, and per-account performance rows.
 - Self-contained local web console with zero external CDN or font dependencies:
   - Dual Light/Dark/System theme (`light-dark()` CSS tokens with cross-tab `storage` sync and FOUC prevention, configured in the `설정` tab).
   - 2-column account dashboard with live 24-hour SVG traffic sparkbars, per-account telemetry footers, and a native `<dialog>` Account Inspector drawer.

@@ -15,6 +15,7 @@ export const store = {
   online: null,
   booted: false,
   globalError: false,
+  authRequired: false,
   overview: null,
   accounts: [],
   accountsLoaded: false,

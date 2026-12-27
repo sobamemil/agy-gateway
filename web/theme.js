@@ -13,6 +13,8 @@ function readStoredMode() {
   }
 }
 
+let activeMode = readStoredMode();
+
 function writeStoredMode(mode) {
   try {
     if (mode === "light" || mode === "dark") {
@@ -21,7 +23,7 @@ function writeStoredMode(mode) {
       localStorage.removeItem(STORAGE_KEY);
     }
   } catch {
-    // Storage may be blocked in restricted browsing contexts.
+    // Storage may be blocked in restricted browsing contexts. Keep activeMode in memory.
   }
 }
 
@@ -33,10 +35,10 @@ export function getResolvedSystemScheme() {
 }
 
 export function getThemeMode() {
-  return readStoredMode();
+  return activeMode;
 }
 
-export function getEffectiveScheme(mode = readStoredMode()) {
+export function getEffectiveScheme(mode = activeMode) {
   return mode === "light" || mode === "dark" ? mode : getResolvedSystemScheme();
 }
 
@@ -55,17 +57,17 @@ export function applyThemeMeta(mode) {
 }
 
 function notify() {
-  const mode = readStoredMode();
-  const resolved = getEffectiveScheme(mode);
+  const resolved = getEffectiveScheme(activeMode);
   for (const listener of listeners) {
-    listener({ mode, resolved });
+    listener({ mode: activeMode, resolved });
   }
 }
 
 export function setThemeMode(mode) {
   const next = VALID_MODES.has(mode) ? mode : "system";
-  writeStoredMode(next);
+  activeMode = next;
   applyThemeMeta(next);
+  writeStoredMode(next);
   notify();
   return next;
 }
@@ -76,22 +78,28 @@ export function onThemeChange(listener) {
 }
 
 export function initTheme() {
+  activeMode = readStoredMode();
+  applyThemeMeta(activeMode);
   if (initialized) {
     return;
   }
   initialized = true;
-  applyThemeMeta(readStoredMode());
   if (typeof window !== "undefined") {
     window.addEventListener("storage", (event) => {
-      if (event.key === STORAGE_KEY || event.key === null) {
-        applyThemeMeta(readStoredMode());
+      if (event.key === STORAGE_KEY) {
+        activeMode = event.newValue === "light" || event.newValue === "dark" ? event.newValue : "system";
+        applyThemeMeta(activeMode);
+        notify();
+      } else if (event.key === null) {
+        activeMode = readStoredMode();
+        applyThemeMeta(activeMode);
         notify();
       }
     });
     if (typeof window.matchMedia === "function") {
       mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
       mediaQuery.addEventListener("change", () => {
-        if (readStoredMode() === "system") {
+        if (activeMode === "system") {
           notify();
         }
       });

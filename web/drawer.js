@@ -2,6 +2,7 @@ import { h, iconButton, clear } from "./dom.js";
 
 let activeDialog = null;
 let returnFocusEl = null;
+let returnFocusSelector = null;
 
 function isPointOutside(dialog, event) {
   const rect = dialog.getBoundingClientRect();
@@ -25,6 +26,19 @@ function attachBackdropFallback(dialog) {
   });
 }
 
+function restoreFocusAfterClose() {
+  if (returnFocusEl && typeof returnFocusEl.focus === "function" && document.contains(returnFocusEl)) {
+    returnFocusEl.focus();
+  } else if (returnFocusSelector) {
+    const replacement = document.querySelector(returnFocusSelector);
+    if (replacement && typeof replacement.focus === "function") {
+      replacement.focus();
+    }
+  }
+  returnFocusEl = null;
+  returnFocusSelector = null;
+}
+
 function ensureDialog() {
   if (activeDialog && document.contains(activeDialog)) {
     return activeDialog;
@@ -33,10 +47,7 @@ function ensureDialog() {
   attachBackdropFallback(dialog);
   dialog.addEventListener("close", () => {
     dialog.returnValue = "";
-    if (returnFocusEl && typeof returnFocusEl.focus === "function" && document.contains(returnFocusEl)) {
-      returnFocusEl.focus();
-    }
-    returnFocusEl = null;
+    restoreFocusAfterClose();
   });
   document.body.append(dialog);
   activeDialog = dialog;
@@ -49,9 +60,10 @@ export function closeDrawer() {
   }
 }
 
-export function openDrawer({ eyebrow = "", title, subtitle = null, bodyNodes = [], footerNodes = [], trigger = null }) {
+export function openDrawer({ eyebrow = "", title, subtitle = null, bodyNodes = [], footerNodes = [], trigger = null, restoreFocusSelector: selector = null }) {
   const dialog = ensureDialog();
   returnFocusEl = trigger ?? document.activeElement;
+  returnFocusSelector = typeof selector === "string" && selector.length > 0 ? selector : null;
   const closeBtn = iconButton({ name: "x", label: "상세 패널 닫기", onClick: () => closeDrawer() });
   const header = h(
     "header",

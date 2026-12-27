@@ -17,16 +17,33 @@ import { applyAccountUpdate } from "./accounts-actions.js";
 
 const TAB_ORDER = ["accounts", "reports", "logs", "clients", "settings"];
 const TAB_HASH = { accounts: "#accounts", reports: "#reports", logs: "#logs", clients: "#clients", settings: "#settings" };
+const ACP_REASON_LABELS = new Map([
+  ["no_accounts", "등록된 계정 없음"],
+  ["no_eligible_accounts", "활성 계정 없음"],
+  ["all_exhausted", "계정 잔여량 소진"],
+  ["all_cooling_down", "모든 계정 쿨다운 중"],
+  ["all_at_capacity", "동시 요청 한도 도달"],
+]);
 const POLL_LOG_LIMIT = 500;
 const OFFLINE_RETRY_MS = 10_000;
 let pollTimer = null;
 let booting = false;
+let reportRequestSeq = 0;
 
 const el = (id) => document.getElementById(id);
 const tabFromHash = () => {
   const raw = location.hash.replace(/^#/, "");
   return TAB_ORDER.includes(raw) ? raw : "accounts";
 };
+
+function trackAuthBatch(responses) {
+  const list = responses.filter(Boolean);
+  if (list.some((r) => r.status === 401 || r.status === 403)) {
+    store.authRequired = true;
+  } else if (list.length > 0 && list.every((r) => r.ok)) {
+    store.authRequired = false;
+  }
+}
 
 function setTab(tab, { focus = false, replaceHash = true } = {}) {
   const next = TAB_ORDER.includes(tab) ? tab : "accounts";
@@ -43,7 +60,8 @@ function setTab(tab, { focus = false, replaceHash = true } = {}) {
   if (replaceHash && location.hash !== TAB_HASH[next]) history.replaceState(null, "", TAB_HASH[next]);
   if (next === "accounts") renderAccounts();
   else if (next === "reports") {
-    if (!store.analyticsReport && !store.analyticsLoading) void loadAnalyticsReport(store.analyticsRange);
+    const mismatch = !store.analyticsReport || store.analyticsReport.range !== store.analyticsRange;
+    if (mismatch && !store.analyticsLoading && !store.analyticsError) void loadAnalyticsReport(store.analyticsRange);
     renderReports();
   } else if (next === "logs") renderLogs();
   else if (next === "clients") renderClients();
@@ -125,59 +143,91 @@ function applyOverview(overview) {
 }
 
 async function loadAnalyticsReport(range = store.analyticsRange) {
+  const seq = ++reportRequestSeq;
   store.analyticsRange = range;
   store.analyticsLoading = true;
   store.analyticsError = false;
+  store.analyticsReport = null;
   renderReports();
   const res = await api.getAnalytics(range);
+  trackAuthBatch([res]);
+  if (seq !== reportRequestSeq || range !== store.analyticsRange) return;
   store.analyticsLoading = false;
-  if (res.ok && res.data && res.data.summary) {
+  if (res.ok && res.data && res.data.summary && res.data.range === range) {
     store.analyticsReport = res.data;
+    store.analyticsError = false;
     if (range === "24h") store.analytics24h = res.data;
   } else {
+    store.analyticsReport = null;
     store.analyticsError = true;
     if (res.status === 0) markOffline();
   }
   renderReports();
   renderKpis();
   renderAccounts();
+  if (store.activeTab === "clients") renderClients();
+}
+
+function formatProbeError(res) {
+  if (res.timedOut) return "응답 시간 초과";
+  if (res.status === 401 || res.status === 403) return `HTTP ${res.status} · 인증 필요`;
+  return `HTTP ${res.status || "연결 실패"}`;
+}
+
+function describeAcpProbe(r) {
+  if (!r.ok) return { ok: false, text: formatProbeError(r) };
+  if (r.data?.ok === true && typeof r.data?.policy === "string") {
+    return { ok: true, text: `전략 ${strategyShort(r.data.policy)} · 응답 정상` };
+  }
+  const reason = typeof r.data?.reason === "string" ? r.data.reason : "";
+  const reasonText = ACP_REASON_LABELS.get(reason) ?? "라우팅 불가";
+  return { ok: false, text: reasonText };
 }
 
 async function measureCheck(label, fn, describe) {
   const start = performance.now();
-  const res = await fn();
-  const latencyMs = Math.max(1, Math.round(performance.now() - start));
-  const detail = describe(res);
-  return { label, ok: detail.ok, detail: detail.text, latencyMs };
+  try {
+    const res = await fn();
+    const latencyMs = Math.max(1, Math.round(performance.now() - start));
+    const detail = describe(res);
+    return { label, ok: Boolean(detail.ok), detail: detail.text, latencyMs, status: res.status };
+  } catch {
+    return { label, ok: false, detail: "요청 오류", latencyMs: Math.max(1, Math.round(performance.now() - start)), status: 0 };
+  }
 }
 
 async function runApiConnectionTest() {
   if (store.apiTest?.state === "running") return;
   store.apiTest = { state: "running", ranAt: null, checks: [] };
   renderClients();
-  const checks = await Promise.all([
-    measureCheck("GET /health", () => api.checkHealth(), (r) => ({
-      ok: r.ok && r.data?.status === "ok",
-      text: r.ok ? `v${r.data?.version ?? "?"} · 정상 응답` : `HTTP ${r.status || "연결 실패"}`,
-    })),
-    measureCheck("GET /v1/models", () => api.getModels(), (r) => {
-      const count = Array.isArray(r.data?.data) ? r.data.data.length : 0;
-      if (r.ok && Array.isArray(r.data?.data)) store.models = r.data.data;
-      return { ok: r.ok && count > 0, text: r.ok ? `모델 ${count}개 확인됨` : `HTTP ${r.status || "연결 실패"}` };
-    }),
-    measureCheck("ACP 라우팅", () => api.probeAcpRoute(), (r) => ({
-      ok: r.ok && typeof r.data?.policy === "string",
-      text: r.ok && r.data?.policy ? `전략 ${strategyShort(r.data.policy)} · 응답 정상` : `HTTP ${r.status || "연결 실패"}`,
-    })),
-  ]);
-  store.apiTest = { state: "done", ranAt: new Date(), checks };
-  const allOk = checks.every((item) => item.ok);
-  showToast(allOk ? "모든 연결 점검 항목을 통과했습니다." : "일부 연결 점검 항목에 실패했습니다.", allOk ? "success" : "error");
-  renderClients();
+  try {
+    const checks = await Promise.all([
+      measureCheck("GET /health", () => api.checkHealth(), (r) => ({
+        ok: r.ok && r.data?.status === "ok",
+        text: r.ok ? `v${r.data?.version ?? "?"} · 정상 응답` : formatProbeError(r),
+      })),
+      measureCheck("GET /v1/models", () => api.getModels(), (r) => {
+        const count = Array.isArray(r.data?.data) ? r.data.data.length : 0;
+        if (r.ok && Array.isArray(r.data?.data)) store.models = r.data.data;
+        return { ok: r.ok && count > 0, text: r.ok ? `모델 ${count}개 확인됨` : formatProbeError(r) };
+      }),
+      measureCheck("ACP 라우팅", () => api.probeAcpRoute(), describeAcpProbe),
+    ]);
+    trackAuthBatch(checks.slice(1).map((c) => ({ status: c.status, ok: c.status >= 200 && c.status < 300 })));
+    store.apiTest = { state: "done", ranAt: new Date(), checks };
+    const allOk = checks.every((item) => item.ok === true);
+    showToast(allOk ? "모든 연결 점검 항목을 통과했습니다." : "일부 연결 점검 항목에 실패했습니다.", allOk ? "success" : "error");
+  } finally {
+    if (store.apiTest?.state === "running") {
+      store.apiTest = { state: "done", ranAt: new Date(), checks: [] };
+    }
+    renderClients();
+  }
 }
 
 async function loadAccounts() {
   const res = await api.getAccounts();
+  trackAuthBatch([res]);
   if (res.ok && Array.isArray(res.data.accounts)) {
     store.accounts = res.data.accounts;
     store.accountsLoaded = true;
@@ -193,6 +243,7 @@ async function loadAccounts() {
 
 async function reloadLogs() {
   const res = await api.getLogs(POLL_LOG_LIMIT);
+  trackAuthBatch([res]);
   if (res.ok && Array.isArray(res.data.logs)) {
     store.logs = res.data.logs; store.logsLoaded = true; store.logsError = false; store.logsPollError = false;
   } else if (store.logsLoaded) {
@@ -207,6 +258,7 @@ async function refreshAll() {
   if (store.refreshBusy || !store.booted) return;
   store.refreshBusy = true; store.rowBanner = null; renderHeader();
   const res = await api.refreshAllAccounts();
+  trackAuthBatch([res]);
   store.refreshBusy = false;
   if (!res.ok || !Array.isArray(res.data.results)) {
     store.globalRefreshFailed = true;
@@ -239,6 +291,7 @@ async function afterAccountAdded(alias) {
   store.highlightAlias = alias;
   await loadAccounts();
   const overview = await api.getOverview();
+  trackAuthBatch([overview]);
   if (overview.ok && overview.data.ok) applyOverview(overview.data);
   await Promise.all([reloadLogs(), loadAnalyticsReport(store.analyticsRange)]);
   renderHeader(); renderKpis(); updateTabDot();
@@ -248,9 +301,16 @@ async function checkPaseo() {
   store.paseo = { state: "loading" };
   renderClients();
   const res = await api.probeAcpRoute();
-  if (res.ok && res.data && typeof res.data.policy === "string") store.paseo = { state: res.data.registered === false ? "needs_setup" : "ready" };
-  else if (res.ok && res.data && res.data.registered === false) store.paseo = { state: "needs_setup" };
-  else store.paseo = { state: "error" };
+  trackAuthBatch([res]);
+  if (res.ok && res.data && res.data.ok === true && typeof res.data.policy === "string") {
+    store.paseo = { state: res.data.registered === false ? "needs_setup" : "ready" };
+  } else if (res.ok && res.data && res.data.registered === false) {
+    store.paseo = { state: "needs_setup" };
+  } else if (res.ok && res.data && res.data.ok === false) {
+    store.paseo = { state: "needs_setup" };
+  } else {
+    store.paseo = { state: "error" };
+  }
   renderClients();
 }
 
@@ -260,6 +320,7 @@ async function pollTick() {
   const [health, overview, accounts, logs, analytics] = await Promise.all([
     api.checkHealth(), api.getOverview(), api.getAccounts(), api.getLogs(POLL_LOG_LIMIT), api.getAnalytics("24h"),
   ]);
+  trackAuthBatch([overview, accounts, analytics]);
   if (health.status === 0 || !health.ok) { markOffline(); schedulePoll(OFFLINE_RETRY_MS); return; }
   markOnline();
   store.lastPollAt = Date.now();
@@ -272,10 +333,14 @@ async function pollTick() {
   } else if (store.logsLoaded) store.logsPollError = true;
   if (analytics.ok && analytics.data?.summary) {
     store.analytics24h = analytics.data;
-    if (store.analyticsRange === "24h") store.analyticsReport = analytics.data;
+    if (store.analyticsRange === "24h" && !store.analyticsLoading) {
+      store.analyticsReport = analytics.data;
+      store.analyticsError = false;
+    }
   }
   renderHeader(); renderKpis(); renderAccounts(); renderLogs();
   if (store.activeTab === "reports") renderReports();
+  if (store.activeTab === "clients") renderClients();
   if (settingsChanged && !store.settingsDirty) renderSettings();
   updateTabDot();
   schedulePoll(intervalMs());
@@ -285,9 +350,10 @@ async function boot() {
   if (booting) return;
   booting = true; store.booted = false;
   renderHeader(); renderKpis(); renderAccounts(); renderReports(); renderLogs(); renderSettings(); renderClients();
-  const [health, overview, accounts, logs, settings, analytics, models] = await Promise.all([
+  const [health, overview, accounts, logs, settings, analytics24h, models] = await Promise.all([
     api.checkHealth(), api.getOverview(), api.getAccounts(), api.getLogs(POLL_LOG_LIMIT), api.getSettings(), api.getAnalytics("24h"), api.getModels(),
   ]);
+  trackAuthBatch([overview, accounts, analytics24h, models]);
   store.booted = true; booting = false;
   setOnline(health.status !== 0 && health.ok);
   if (overview.ok && overview.data.ok) {
@@ -305,12 +371,20 @@ async function boot() {
   } else if (store.settings) {
     store.settingsLoaded = true; store.draft = draftFromSettings(store.settings);
   } else { store.settingsError = true; if (settings.status === 0) setOnline(false); }
-  if (analytics.ok && analytics.data?.summary) {
-    store.analytics24h = analytics.data;
-    store.analyticsReport = analytics.data;
+  if (analytics24h.ok && analytics24h.data?.summary) {
+    store.analytics24h = analytics24h.data;
+    if (store.analyticsRange === "24h" && !store.analyticsLoading && reportRequestSeq === 0) {
+      store.analyticsReport = analytics24h.data;
+      store.analyticsError = false;
+    }
+  } else if (store.analyticsRange === "24h" && !store.analyticsLoading && reportRequestSeq === 0) {
+    store.analyticsError = true;
   }
   if (models.ok && Array.isArray(models.data?.data)) store.models = models.data.data;
   renderHeader(); renderKpis(); renderAccounts(); renderReports(); renderLogs(); renderSettings(); renderClients(); updateTabDot();
+  if (store.analyticsRange !== "24h" && !store.analyticsReport && !store.analyticsLoading) {
+    void loadAnalyticsReport(store.analyticsRange);
+  }
   actions.checkPaseo();
   schedulePoll(intervalMs());
 }

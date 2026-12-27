@@ -246,5 +246,51 @@ test("v0.3 formatters, savings KPI, log search filter, theme and drawer contract
   assert.match(drawer, /showModal\(\)/u);
   assert.match(drawer, /closedby/u);
   assert.match(drawer, /returnValue = ""/u);
+  assert.match(drawer, /restoreFocusSelector/u);
   assert.doesNotMatch(drawer, /role="dialog"|aria-modal/u);
+  const logsJs = webSource("render-logs.js");
+  assert.match(logsJs, /new Map\(/u);
+  assert.doesNotMatch(logsJs, /CLIENT_PRICING\[model\]/u);
+  const clientsJs = webSource("render-clients.js");
+  assert.match(clientsJs, /Bearer 인증 필요 \(401\)/u);
+  assert.match(clientsJs, /인증 상태 확인 불가/u);
+});
+
+test("B11 theme module keeps in-memory state and meta synced when localStorage throws", async () => {
+  const prevStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const prevDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
+  const meta = { content: "light dark", getAttribute() { return this.content; }, setAttribute(_k: string, v: string) { this.content = v; } };
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem() { throw new Error("blocked"); },
+      setItem() { throw new Error("blocked"); },
+      removeItem() { throw new Error("blocked"); },
+    },
+  });
+  Object.defineProperty(globalThis, "document", {
+    configurable: true,
+    value: { querySelector: (sel: string) => (sel === 'meta[name="color-scheme"]' ? meta : null) },
+  });
+  try {
+    const themeUrl = new URL("../../web/theme.js", import.meta.url).href;
+    const theme = (await import(`${themeUrl}?t=${Date.now()}`)) as {
+      initTheme: () => void;
+      getThemeMode: () => string;
+      setThemeMode: (m: string) => string;
+    };
+    theme.initTheme();
+    assert.equal(theme.getThemeMode(), "system");
+    theme.setThemeMode("dark");
+    assert.equal(theme.getThemeMode(), "dark");
+    assert.equal(meta.content, "dark");
+    theme.setThemeMode("light");
+    assert.equal(theme.getThemeMode(), "light");
+    assert.equal(meta.content, "light");
+  } finally {
+    if (prevStorage) Object.defineProperty(globalThis, "localStorage", prevStorage);
+    else delete (globalThis as Record<string, unknown>).localStorage;
+    if (prevDocument) Object.defineProperty(globalThis, "document", prevDocument);
+    else delete (globalThis as Record<string, unknown>).document;
+  }
 });

@@ -458,7 +458,7 @@ export class GatewayStore {
   listRequestLogsSince(sinceIso: string, limit: number = MAX_LOG_ROWS): RequestLog[] {
     const safeLimit = Math.min(MAX_LOG_ROWS, Math.max(1, Math.floor(Number.isFinite(limit) ? limit : MAX_LOG_ROWS)));
     const rows = this.db
-      .prepare("SELECT * FROM request_logs WHERE timestamp >= ? ORDER BY id ASC LIMIT ?")
+      .prepare("SELECT * FROM request_logs WHERE timestamp >= ? ORDER BY id DESC LIMIT ?")
       .all(sinceIso, safeLimit) as SqlRow[];
     return rows.map(rowToRequestLog);
   }

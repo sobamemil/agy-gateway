@@ -76,6 +76,9 @@ function openAccountInspector(vm, trigger) {
     makeButton({ variant: "secondary", iconName: paused ? "play" : "pause", label: paused ? "재개" : "일시정지", onClick: () => { closeDrawer(); void togglePause(vm); } }),
     makeButton({ variant: "primary", iconName: "sliders", label: "설정 편집", onClick: () => { closeDrawer(); openEditDialog(vm); } }),
   ];
+  const safeAlias = typeof CSS !== "undefined" && typeof CSS.escape === "function"
+    ? CSS.escape(vm.alias)
+    : vm.alias.replace(/\\/gu, "\\\\").replace(/"/gu, '\\"');
   openDrawer({
     eyebrow: `계정 #${String(vm.priorityIndex + 1).padStart(2, "0")}`,
     title: vm.alias,
@@ -83,6 +86,7 @@ function openAccountInspector(vm, trigger) {
     bodyNodes,
     footerNodes,
     trigger,
+    restoreFocusSelector: `.account-card[data-account-alias="${safeAlias}"] button[data-action="detail"]`,
   });
 }
 

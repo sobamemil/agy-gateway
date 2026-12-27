@@ -154,6 +154,155 @@ test("computeAnalyticsReport aggregates 24h/7d/30d accurately, excludes lifecycl
   assert.equal(r30.byAccount.some((row) => row.alias === "legacy-alias"), true);
 });
 
+test("B4 rolling window includes boundary log 23h45m ago and timeseries sums match summary", () => {
+  const nowMs = Date.parse("2026-12-27T12:30:00.000Z");
+  const accounts = [makeAccount("acc-1", "primary", 10)];
+  const boundaryLog = makeLog({
+    id: 101,
+    timestamp: "2026-12-26T12:45:00.000Z", // 23h45m ago
+    model: "gemini-4-neon",
+    accountId: "acc-1",
+    accountAlias: "primary",
+    promptTokens: 500,
+    completionTokens: 100,
+    totalTokens: 600,
+  });
+  const report = computeAnalyticsReport([boundaryLog], accounts, "24h", nowMs);
+  assert.equal(report.summary.totalRequests, 1);
+  assert.equal(report.byModel[0]?.requests, 1);
+  assert.equal(report.byAccount[0]?.requests, 1);
+  assert.equal(report.timeseries[0]?.requests, 1);
+  assert.equal(report.timeseries.reduce((sum, pt) => sum + pt.requests, 0), report.summary.totalRequests);
+});
+
+test("B5 account successRatePct excludes cancelled logs", () => {
+  const nowMs = Date.parse("2026-12-27T12:30:00.000Z");
+  const accounts = [makeAccount("acc-1", "primary", 10)];
+  const cancelled = makeLog({
+    id: 201,
+    timestamp: "2026-12-27T12:00:00.000Z",
+    status: "cancelled",
+    accountId: "acc-1",
+    accountAlias: "primary",
+  });
+  const report = computeAnalyticsReport([cancelled], accounts, "24h", nowMs);
+  assert.equal(report.summary.totalRequests, 1);
+  assert.equal(report.summary.successRatePct, 0);
+  assert.equal(report.byAccount[0]?.requests, 1);
+  assert.equal(report.byAccount[0]?.successRatePct, 0);
+});
+
+test("B6 redacts email-shaped and secret-shaped aliases and ACP model strings", () => {
+  const nowMs = Date.parse("2026-12-27T12:30:00.000Z");
+  const accounts = [
+    makeAccount("acc-email", "user@example.com", 10),
+    makeAccount("acc-secret", "api_key=sk-1234567890abcdef", 20),
+  ];
+  const logs = [
+    makeLog({
+      id: 301,
+      timestamp: "2026-12-27T12:15:00.000Z",
+      interface: "acp",
+      model: "acp-token=ya29.supersecretvalue123456",
+      accountId: "old-id",
+      accountAlias: "owner@company.org",
+    }),
+  ];
+  const report = computeAnalyticsReport(logs, accounts, "24h", nowMs);
+  const serialized = JSON.stringify(report);
+  assert.equal(serialized.includes("user@example.com"), false);
+  assert.equal(serialized.includes("owner@company.org"), false);
+  assert.equal(serialized.includes("sk-1234567890abcdef"), false);
+  assert.equal(serialized.includes("ya29.supersecretvalue123456"), false);
+  assert.equal(serialized.includes("[redacted-email]"), true);
+  assert.equal(serialized.includes("[REDACTED]"), true);
+});
+
+test("B7 account named (unassigned) does not collide with unassigned routing failures", () => {
+  const nowMs = Date.parse("2026-12-27T12:30:00.000Z");
+  const accounts = [makeAccount("acc-literal", "(unassigned)", 10)];
+  const logs = [
+    makeLog({
+      id: 401,
+      timestamp: "2026-12-27T12:20:00.000Z",
+      accountId: null,
+      accountAlias: null,
+      status: "error",
+      httpStatus: 503,
+    }),
+  ];
+  const report = computeAnalyticsReport(logs, accounts, "24h", nowMs);
+  const realAccount = report.byAccount.find((row) => row.accountId === "acc-literal");
+  const unassignedRow = report.byAccount.find((row) => row.accountId === null);
+  assert.ok(realAccount);
+  assert.ok(unassignedRow);
+  assert.equal(realAccount.requests, 0);
+  assert.equal(realAccount.errors, 0);
+  assert.equal(unassignedRow.requests, 1);
+  assert.equal(unassignedRow.errors, 1);
+});
+
+test("B8 clamps 1e308 overflow tokens and latency to finite JSON numbers", () => {
+  const nowMs = Date.parse("2026-12-27T12:30:00.000Z");
+  const accounts = [makeAccount("acc-1", "primary", 10)];
+  const logs = [
+    makeLog({ id: 501, timestamp: "2026-12-27T12:10:00.000Z", promptTokens: 1e308, completionTokens: 1e308, totalTokens: 1e308, latencyMs: 1e308 }),
+    makeLog({ id: 502, timestamp: "2026-12-27T12:20:00.000Z", promptTokens: 1e308, completionTokens: 1e308, totalTokens: 1e308, latencyMs: 1e308 }),
+  ];
+  const report = computeAnalyticsReport(logs, accounts, "24h", nowMs);
+  assert.equal(Number.isFinite(report.summary.totalTokens), true);
+  assert.equal(Number.isFinite(report.summary.estimatedSavedUsd), true);
+  assert.equal(report.summary.estimatedSavedUsd > 0, true);
+  assert.equal(Number.isFinite(report.summary.avgLatencyMs), true);
+  assert.equal(Number.isFinite(report.summary.p95LatencyMs), true);
+  assert.equal(JSON.stringify(report).includes("null"), false);
+});
+
+test("B9 prototype keys constructor and toString fall back safely to bucket pricing", () => {
+  for (const model of ["constructor", "toString", "__proto__"]) {
+    const est = estimateLogCostUsd({
+      model,
+      bucket: "3p",
+      promptTokens: 1_000_000,
+      completionTokens: 0,
+      cacheReadTokens: 0,
+    });
+    assert.equal(est.estimatedUsd, 3);
+    assert.equal(est.cacheSavedUsd, 0);
+  }
+});
+
+test("NB1 listRequestLogsSince returns newest rows first when bounded by limit", async () => {
+  const harness = await createTestHarness({ seedDefaultAccounts: false });
+  try {
+    const now = harness.gateway.context.clock();
+    for (let i = 1; i <= 4; i += 1) {
+      harness.gateway.context.store.addRequestLog({
+        requestId: `ord-${i}`,
+        timestamp: new Date(now - (5 - i) * 1000).toISOString(),
+        interface: "openai",
+        model: "gemini-4-neon",
+        bucket: "gemini",
+        accountId: null,
+        accountAlias: null,
+        status: "success",
+        httpStatus: 200,
+        latencyMs: 100,
+        promptTokens: 10,
+        completionTokens: 5,
+        totalTokens: 15,
+        failoverAttempts: 0,
+        attemptErrors: [],
+        error: null,
+      });
+    }
+    const latestTwo = harness.gateway.context.store.listRequestLogsSince(new Date(now - 60_000).toISOString(), 2);
+    assert.deepEqual(latestTwo.map((row) => row.requestId), ["ord-4", "ord-3"]);
+  } finally {
+    await harness.close();
+  }
+});
+
 test("HTTP GET /api/analytics validates range, enforces auth, and overview exposes authEnabled/modelsCount", async () => {
   const harness = await createTestHarness({ authToken: "secret-token-123", seedDefaultAccounts: false });
   try {

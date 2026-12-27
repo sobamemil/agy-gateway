@@ -84,9 +84,21 @@ function buildCodeBlock(label, code, tools = null) {
   );
 }
 
+function resolveAuthPill() {
+  if (store.authRequired === true) {
+    return pill("warn", "Bearer 인증 필요 (401)");
+  }
+  if (store.overview?.authEnabled === true) {
+    return pill("ok", "Bearer 인증 활성화");
+  }
+  if (store.overview?.authEnabled === false) {
+    return pill("pause", "로컬 전용 · 토큰 미설정");
+  }
+  return pill("wait", "인증 상태 확인 불가");
+}
+
 function buildEndpointTesterCard(baseUrl) {
-  const authEnabled = Boolean(store.overview?.authEnabled);
-  const authPill = authEnabled ? pill("ok", "Bearer 인증 활성화") : pill("pause", "로컬 전용 · 토큰 미설정");
+  const authPill = resolveAuthPill();
   const testState = store.apiTest ?? { state: "idle", ranAt: null, checks: [] };
   const testBtn = makeButton({
     variant: "primary",

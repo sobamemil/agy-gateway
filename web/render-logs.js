@@ -23,24 +23,24 @@ const COLUMNS = [
   { label: "지연", width: "80px" },
 ];
 
-const CLIENT_PRICING = {
-  "gemini-4-neon": { input: 2.0, output: 12.0, cache: 0.2 },
-  "gemini-4-carbon": { input: 3.0, output: 15.0, cache: 0.3 },
-  "gemini-4-hydrogen": { input: 0.75, output: 3.5, cache: 0.08 },
-  "gemini-helium": { input: 1.25, output: 10.0, cache: 0.13 },
-  "claude-opus-5-5": { input: 15.0, output: 75.0, cache: 1.5 },
-  "claude-sonnet-5-5": { input: 3.0, output: 15.0, cache: 0.3 },
-};
+const CLIENT_PRICING = new Map([
+  ["gemini-4-neon", { input: 2.0, output: 12.0, cache: 0.2 }],
+  ["gemini-4-carbon", { input: 3.0, output: 15.0, cache: 0.3 }],
+  ["gemini-4-hydrogen", { input: 0.75, output: 3.5, cache: 0.08 }],
+  ["gemini-helium", { input: 1.25, output: 10.0, cache: 0.13 }],
+  ["claude-opus-5-5", { input: 15.0, output: 75.0, cache: 1.5 }],
+  ["claude-sonnet-5-5", { input: 3.0, output: 15.0, cache: 0.3 }],
+]);
 
 function estimateRowUsd(raw) {
   const model = typeof raw?.model === "string" ? raw.model.replace(/-(none|low|medium|high|xhigh|max)$/u, "") : "";
   const fallback = raw?.bucket === "3p" || model.includes("claude") ? { input: 3.0, output: 15.0, cache: 0.3 } : { input: 1.25, output: 10.0, cache: 0.13 };
-  const p = CLIENT_PRICING[model] ?? fallback;
-  const prompt = Math.max(0, Number(raw?.promptTokens) || 0);
-  const completion = Math.max(0, Number(raw?.completionTokens) || 0);
-  const cache = Math.min(Math.max(0, Number(raw?.cacheReadTokens) || 0), prompt);
+  const p = CLIENT_PRICING.get(model) ?? fallback;
+  const prompt = Math.min(Number.MAX_SAFE_INTEGER, Math.max(0, Number.isFinite(Number(raw?.promptTokens)) ? Number(raw.promptTokens) : 0));
+  const completion = Math.min(Number.MAX_SAFE_INTEGER, Math.max(0, Number.isFinite(Number(raw?.completionTokens)) ? Number(raw.completionTokens) : 0));
+  const cache = Math.min(Math.max(0, Number.isFinite(Number(raw?.cacheReadTokens)) ? Number(raw.cacheReadTokens) : 0), prompt);
   const uncached = Math.max(0, prompt - cache);
-  return (uncached * p.input + cache * p.cache + completion * p.output) / 1_000_000;
+  return (uncached / 1_000_000) * p.input + (cache / 1_000_000) * p.cache + (completion / 1_000_000) * p.output;
 }
 
 function openLogInspector(vm, trigger) {
@@ -87,12 +87,16 @@ function openLogInspector(vm, trigger) {
   if (vm.errorText) {
     bodyNodes.push(drawerSection("오류 상세 (마스킹됨)", h("pre", { class: "drawer-code", text: vm.errorText })));
   }
+  const safeId = typeof CSS !== "undefined" && typeof CSS.escape === "function"
+    ? CSS.escape(String(vm.id))
+    : String(vm.id).replace(/\\/gu, "\\\\").replace(/"/gu, '\\"');
   openDrawer({
     eyebrow: `요청 로그 #${vm.id}`,
     title: vm.modelLabel ?? vm.ifaceLabel,
     subtitle: `${formatFullTitle(vm.timestamp) || vm.timeLabel} · ${vm.accountAlias ?? "계정 없음"}`,
     bodyNodes,
     trigger,
+    restoreFocusSelector: `tr.log-row[data-log-id="${safeId}"]`,
   });
 }
 

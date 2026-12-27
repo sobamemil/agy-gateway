@@ -262,7 +262,21 @@ h1, h2, h3, p { margin: 0; }
 
 /* Settings */
 .settings-panel { max-width: 760px; width: 100%; background: var(--surface-1); border: 1px solid var(--line); border-radius: var(--radius-lg); }
-.settings-group + .settings-group { border-top: 1px solid var(--line); }
+.settings-auto-card { padding: 20px; }
+.settings-auto-card__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.settings-auto-card__heading, .settings-auto-card__status { display: flex; align-items: center; gap: 8px; }
+.settings-auto-card__title { font-size: 15px; line-height: 22px; font-weight: var(--fw-semibold); letter-spacing: -0.01em; color: var(--text-1); }
+.settings-auto-card__desc { margin-top: 8px; font-size: 13px; line-height: 19px; color: var(--text-2); word-break: keep-all; }
+.settings-auto-list { margin: 16px 0 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface-inset); overflow: hidden; }
+.settings-auto-list__item { padding: 12px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.settings-auto-list__item + .settings-auto-list__item { border-left: 1px solid var(--line); }
+.settings-auto-list__title { font-size: 12px; line-height: 17px; font-weight: var(--fw-medium); color: var(--text-1); } .settings-auto-list__desc { font-size: 11.5px; line-height: 16px; color: var(--text-3); word-break: keep-all; }
+.settings-auto-switch { color: var(--accent-text); } .settings-auto-switch:hover { color: var(--text-1); background: var(--surface-2); }
+.settings-advanced, .settings-advanced__body, .settings-group + .settings-group { border-top: 1px solid var(--line); }
+.settings-advanced__summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 20px; cursor: pointer; list-style: none; user-select: none; color: var(--text-2); font-size: 13px; line-height: 19px; font-weight: var(--fw-medium); }
+.settings-advanced__summary::-webkit-details-marker { display: none; } .settings-advanced__summary:hover { background: var(--surface-2); color: var(--text-1); }
+.settings-advanced__title { display: inline-flex; align-items: center; gap: 6px; } .settings-advanced__title .icon { width: 14px; height: 14px; color: var(--text-3); transition: transform var(--dur-fast) var(--ease-out); }
+.settings-advanced[open] .settings-advanced__title .icon { transform: rotate(90deg); } .settings-advanced__status { font-size: 12px; line-height: 17px; font-weight: var(--fw-regular); color: var(--text-3); } .settings-advanced__status.is-custom { color: var(--accent-text); }
 .settings-group__head { padding: 16px 20px 8px; font-size: 13px; line-height: 18px; font-weight: var(--fw-semibold); color: var(--text-2); }
 .settings-row { display: grid; grid-template-columns: minmax(0, 1fr) 168px; align-items: center; column-gap: 24px; padding: 12px 20px; }
 .settings-group__rows .settings-row:first-child { padding-top: 8px; }
@@ -455,6 +469,8 @@ h1, h2, h3, p { margin: 0; }
   .pool-meta { height: auto; flex-direction: column; align-items: flex-start; gap: 6px; } .pool-meta__time { white-space: normal; max-width: none; text-align: left; }
   .empty-pool { padding: 40px 16px; } .empty-pool__actions { flex-direction: column; align-items: stretch; }
   .log-toolbar { gap: 8px; } .log-toolbar .segmented { width: 100%; } .segmented__btn { flex: 1 1 auto; height: 44px; padding: 0 8px; font-size: 13px; } .meta-auto { display: none; }
+  .settings-auto-card { padding: 14px; } .settings-auto-list { grid-template-columns: 1fr; } .settings-auto-list__item + .settings-auto-list__item { border-left: 0; border-top: 1px solid var(--line); }
+  .settings-advanced__summary { padding: 12px 14px; min-height: 44px; } .settings-auto-switch { min-height: 44px; }
   .settings-group__head { padding: 14px 14px 6px; } .settings-row { grid-template-columns: 1fr; row-gap: 8px; padding: 12px 14px; }
   .num-field { width: 100%; } .num-field input { height: 44px; font-size: 16px; } .num-field__error { text-align: left; }
   .radio-group { margin: 0 14px 14px; } .radio-row { min-height: 44px; padding: 12px; } .settings-banner { padding: 0 14px 12px; }

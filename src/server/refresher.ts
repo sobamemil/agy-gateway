@@ -37,8 +37,17 @@ function statusAfterSuccess(currentStatus: AccountStatus): AccountStatus {
   return isProtectedStatus(currentStatus) ? currentStatus : "ok";
 }
 
-function statusAfterLoginFailure(currentStatus: AccountStatus): AccountStatus {
-  return isProtectedStatus(currentStatus) ? currentStatus : "needs_login";
+function statusAfterLoginFailure(currentStatus: AccountStatus, kind?: AgyErrorKind): AccountStatus {
+  if (isProtectedStatus(currentStatus)) {
+    return currentStatus;
+  }
+  if (kind === "tos_violation") {
+    return "tos_error";
+  }
+  if (kind === "transient" || kind === "rate_limit") {
+    return currentStatus;
+  }
+  return "needs_login";
 }
 
 /**
@@ -100,7 +109,7 @@ export class AccountRefresher {
       const updated = this.store.saveUsageRefresh(
         account.id,
         {
-          status: statusAfterLoginFailure(account.status),
+          status: statusAfterLoginFailure(account.status, login.kind),
           statusReason: summary,
           lastRefreshAt: nowIso,
           lastError: summary,

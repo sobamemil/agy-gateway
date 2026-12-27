@@ -13,6 +13,10 @@ const FULL_PERCENT = 100;
 const STICKY_MIN_RESERVE_PCT = 5;
 const MAX_COOLDOWN_MS = 60 * 60 * 1000;
 const MAX_BACKOFF_EXPONENT = 2;
+const AUTO_DRAIN_5H_MS = 3_600_000;
+const AUTO_DRAIN_WEEKLY_MS = 43_200_000;
+const AUTO_RESET_BONUS_WINDOW_MS = 18_000_000;
+const AUTO_RESET_BONUS_MAX = 15;
 const FAILURE_MESSAGES = {
   no_accounts: "No accounts are configured.",
   no_eligible_accounts: "No account is currently eligible (paused, disabled, login required, or TOS error).",
@@ -351,25 +355,87 @@ function pickHighestRemaining(candidates: readonly Account[], bucket: ResolvedBu
   return failure("all_exhausted", null);
 }
 
-function pickByPolicy(
-  input: RouterInput,
+function soonExpiringResetMs(account: Account, bucket: ResolvedBucket, nowMs: number): number | null {
+  if (account.quota === null) return null;
+  const { fiveHour, weekly } = selectBucketWindows(account.quota, bucket);
+  const h5 = fiveHour.disabled ? null : windowResetRemainingMs(fiveHour, nowMs);
+  const wk = weekly.disabled ? null : windowResetRemainingMs(weekly, nowMs);
+  const soon = [h5 !== null && h5 <= AUTO_DRAIN_5H_MS ? h5 : null, wk !== null && wk <= AUTO_DRAIN_WEEKLY_MS ? wk : null]
+    .filter((value): value is number => value !== null);
+  return soon.length === 0 ? null : Math.min(...soon);
+}
+
+function activeBucketResetRemainingMs(account: Account, bucket: ResolvedBucket, nowMs: number): number | null {
+  if (account.quota === null) return null;
+  const { fiveHour, weekly } = selectBucketWindows(account.quota, bucket);
+  const times = [
+    fiveHour.disabled ? null : windowResetRemainingMs(fiveHour, nowMs),
+    weekly.disabled ? null : windowResetRemainingMs(weekly, nowMs),
+  ].filter((value): value is number => value !== null);
+  return times.length === 0 ? null : Math.min(...times);
+}
+
+function computeAutoScore(remaining: number, activeLoad: number, maxConcurrent: number, earliestResetMs: number | null): number {
+  const freeSlotRatio = Math.min(1, Math.max(Number.EPSILON, (maxConcurrent - activeLoad) / maxConcurrent));
+  const resetBonus = earliestResetMs !== null && earliestResetMs <= AUTO_RESET_BONUS_WINDOW_MS
+    ? Math.min(AUTO_RESET_BONUS_MAX, Math.max(0, AUTO_RESET_BONUS_MAX * (1 - earliestResetMs / AUTO_RESET_BONUS_WINDOW_MS)))
+    : 0;
+  return remaining * (0.65 + 0.35 * freeSlotRatio) + resetBonus;
+}
+
+function pickAuto(
   candidates: readonly Account[],
   bucket: ResolvedBucket,
+  reservePct: number,
+  activeConcurrency: ReadonlyMap<string, number>,
+  maxConcurrentPerAccount: number,
+  nowMs: number,
 ): SelectionResult {
-  const preferred = pickPreferred(candidates, bucket, input.reservePct, input.preferredAccountId);
-  if (preferred !== null) {
-    return preferred;
+  const reserveFloor = clampPercent(reservePct);
+  const maxConcurrent = Math.max(1, Math.floor(maxConcurrentPerAccount));
+  const withMetrics = candidates.map((account) => ({
+    account,
+    remaining: effectiveFor(account, bucket),
+    activeLoad: Math.max(0, activeConcurrency.get(account.id) ?? 0),
+    soonResetMs: soonExpiringResetMs(account, bucket, nowMs),
+    earliestResetMs: activeBucketResetRemainingMs(account, bucket, nowMs),
+  }));
+  const aboveReserve = withMetrics.filter(
+    (entry): entry is typeof entry & { remaining: number } => entry.remaining !== null && entry.remaining > 0 && entry.remaining >= reserveFloor,
+  );
+  const expiring = aboveReserve
+    .filter((entry): entry is typeof entry & { soonResetMs: number } => entry.soonResetMs !== null)
+    .sort((left, right) =>
+      left.soonResetMs - right.soonResetMs || left.activeLoad - right.activeLoad || right.remaining - left.remaining || compareAccountOrder(left.account, right.account),
+    );
+  if (expiring.length > 0) {
+    return success(expiring[0].account, bucket, "auto_reset_drain", expiring[0].remaining);
   }
+  if (aboveReserve.length > 0) {
+    const scored = aboveReserve
+      .map((entry) => ({ ...entry, score: computeAutoScore(entry.remaining, entry.activeLoad, maxConcurrent, entry.earliestResetMs) }))
+      .sort((left, right) =>
+        right.score - left.score ||
+        left.activeLoad - right.activeLoad ||
+        (left.earliestResetMs ?? Number.POSITIVE_INFINITY) - (right.earliestResetMs ?? Number.POSITIVE_INFINITY) ||
+        compareAccountOrder(left.account, right.account),
+      );
+    return success(scored[0].account, bucket, "auto_balanced", scored[0].remaining);
+  }
+  const ordered = [...withMetrics]
+    .sort((left, right) => left.activeLoad - right.activeLoad || compareAccountOrder(left.account, right.account))
+    .map((entry) => entry.account);
+  return pickBelowReserve(ordered, bucket, "auto_below_reserve", "auto_unknown_quota");
+}
+
+function pickByPolicy(input: RouterInput, candidates: readonly Account[], bucket: ResolvedBucket): SelectionResult {
+  const preferred = pickPreferred(candidates, bucket, input.reservePct, input.preferredAccountId);
+  if (preferred !== null) return preferred;
   switch (input.policy) {
-    case "highest_remaining": {
-      return pickHighestRemaining(candidates, bucket);
-    }
-    case "reset_drain": {
-      return pickResetDrain(candidates, bucket, input.reservePct, input.nowMs);
-    }
-    case "fill_first": {
-      return pickFillFirst(candidates, bucket, input.reservePct, input.preferEarlierReset !== false, input.nowMs);
-    }
+    case "auto": return pickAuto(candidates, bucket, input.reservePct, input.activeConcurrency, input.maxConcurrentPerAccount, input.nowMs);
+    case "highest_remaining": return pickHighestRemaining(candidates, bucket);
+    case "reset_drain": return pickResetDrain(candidates, bucket, input.reservePct, input.nowMs);
+    case "fill_first": return pickFillFirst(candidates, bucket, input.reservePct, input.preferEarlierReset !== false, input.nowMs);
   }
 }
 

@@ -16,7 +16,7 @@ const MILLISECONDS_PER_SECOND = 1000;
 const MINIMUM_POLL_INTERVAL_SECONDS = 5;
 
 function isActivelyPolled(account: Account): boolean {
-  return account.status === "ok";
+  return account.status === "ok" || account.status === "error";
 }
 
 /**

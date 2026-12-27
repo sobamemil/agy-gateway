@@ -117,27 +117,37 @@ export function computeQuotaKpis(accounts) {
   return { gemini, claude };
 }
 
-export function computeAccountsKpi(overview, accounts) {
+export function computeAccountsKpi(overview, accounts, accountsLoaded = Array.isArray(accounts)) {
   const counts = overview?.accounts;
   let total;
   let paused;
   let needsLogin;
   let tosError;
-  if (counts && typeof counts.total === "number") {
-    total = counts.total;
-    paused = counts.paused ?? 0;
-    needsLogin = counts.needsLogin ?? 0;
-    tosError = counts.tosError ?? 0;
-  } else {
+  let disabled;
+  if (accountsLoaded && Array.isArray(accounts)) {
     total = accounts.length;
     paused = accounts.filter((account) => account.status === "paused").length;
     needsLogin = accounts.filter((account) => account.status === "needs_login").length;
     tosError = accounts.filter((account) => account.status === "tos_error").length;
+    disabled = accounts.filter((account) => account.status === "disabled").length;
+  } else if (counts && typeof counts.total === "number") {
+    total = counts.total;
+    paused = counts.paused ?? 0;
+    needsLogin = counts.needsLogin ?? 0;
+    tosError = counts.tosError ?? 0;
+    disabled = counts.disabled ?? 0;
+  } else {
+    total = 0;
+    paused = 0;
+    needsLogin = 0;
+    tosError = 0;
+    disabled = 0;
   }
-  const inactive = paused + needsLogin + tosError;
+  const unavailable = needsLogin + tosError + disabled;
+  const inactive = paused + unavailable;
   return {
     value: `${Math.max(0, total - inactive)} / ${total}`,
-    foot: total === 0 ? "연결된 계정 없음" : `일시정지 ${paused} · 사용 불가 ${needsLogin + tosError}`,
+    foot: total === 0 ? "연결된 계정 없음" : `일시정지 ${paused} · 사용 불가 ${unavailable}`,
   };
 }
 

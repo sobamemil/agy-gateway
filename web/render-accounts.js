@@ -8,7 +8,10 @@ import { buildAccountControls, connectHostAccount } from "./accounts-actions.js"
 import { openAddModal } from "./modal-add.js";
 
 function strategyHint() {
-  const strategy = store.settings?.strategy ?? store.overview?.settings?.strategy ?? "fill_first";
+  const strategy = store.settings?.strategy ?? store.overview?.settings?.strategy ?? "auto";
+  if (strategy === "auto") {
+    return "자동 최적화 · 대화 유지, 초기화 임박 우선, 혼잡·한도 도달 시 자동 우회합니다.";
+  }
   if (strategy === "highest_remaining") {
     return "우선순위는 동률일 때만 사용합니다. 잔여량이 가장 많은 계정을 먼저 씁니다.";
   }

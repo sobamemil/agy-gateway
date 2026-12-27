@@ -1,5 +1,5 @@
 export const APP_NAME = "agy-gateway";
-export const APP_VERSION = "0.1.0";
+export const APP_VERSION = "0.2.0";
 export const DEFAULT_PORT = 2466;
 export const LOOPBACK_HOST = "127.0.0.1";
 export const DEFAULT_RESERVE_PCT = 10;
@@ -20,7 +20,7 @@ export type AccountStatus =
   | "tos_error"
   | "error";
 
-export type RoutingPolicy = "fill_first" | "reset_drain" | "highest_remaining";
+export type RoutingPolicy = "auto" | "fill_first" | "reset_drain" | "highest_remaining";
 export type ResolvedBucket = "gemini" | "3p";
 export type RoutingBucket = ResolvedBucket | "auto";
 
@@ -99,7 +99,7 @@ export interface Settings {
 }
 
 export const DEFAULT_SETTINGS: Settings = {
-  strategy: "fill_first",
+  strategy: "auto",
   reservePct: DEFAULT_RESERVE_PCT,
   maxConcurrentPerAccount: DEFAULT_MAX_CONCURRENT_PER_ACCOUNT,
   defaultCooldownMin: DEFAULT_COOLDOWN_MINUTES,
@@ -227,6 +227,7 @@ export interface AgyErrorClassification {
 export interface LoginStatusResult {
   readonly loggedIn: boolean;
   readonly exitCode: number | null;
+  readonly kind?: AgyErrorKind;
   readonly summary: string;
 }
 

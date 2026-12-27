@@ -3,7 +3,7 @@ import { copyButton } from "./copy.js";
 import { store, actions } from "./state.js";
 
 const AGENT_NAME = "antigravity-pool";
-const SAMPLE_MODEL = "gemini-2.5-pro";
+const SAMPLE_MODEL = "gemini-4-neon";
 
 function gatewayBaseUrl() {
   if (typeof location !== "undefined" && /^https?:$/.test(location.protocol) && location.origin) {
@@ -24,7 +24,7 @@ function opencodeSnippet(baseUrl) {
         "apiKey": "agy-local"
       },
       "models": {
-        "${SAMPLE_MODEL}": { "name": "Gemini 2.5 Pro" }
+        "${SAMPLE_MODEL}": { "name": "Gemini 4 Neon" }
       }
     }
   }

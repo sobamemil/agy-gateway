@@ -150,7 +150,7 @@ test("management: settings validate, persist, and reject out-of-range or unknown
     settings: { strategy: string; reservePct: number; maxConcurrentPerAccount: number; defaultCooldownMin: number; usagePollIntervalSec: number };
   };
   assert.deepEqual(initialBody.settings, {
-    strategy: "fill_first",
+    strategy: "auto",
     reservePct: 10,
     maxConcurrentPerAccount: 2,
     defaultCooldownMin: 15,

@@ -438,17 +438,35 @@ export class AgyRunner {
       maxOutputCharacters: 65_536,
     });
     if (result.spawnError !== null) {
-      return { loggedIn: false, exitCode: null, summary: redactAndTrim(`Failed to start agy: ${result.spawnError}`, 300) };
+      return {
+        loggedIn: false,
+        exitCode: null,
+        kind: result.spawnError.includes("ENOENT") ? "unknown" : "transient",
+        summary: redactAndTrim(`Failed to start agy: ${result.spawnError}`, 300),
+      };
     }
     if (result.timedOut) {
-      return { loggedIn: false, exitCode: result.exitCode, summary: "agy login --status timed out." };
+      return { loggedIn: false, exitCode: result.exitCode, kind: "transient", summary: "agy login --status timed out." };
     }
     if (result.exitCode === 0) {
       return { loggedIn: true, exitCode: 0, summary: "Signed in." };
     }
     const combined = `${result.stderr}\n${result.stdout}`.trim();
+    const classified = classifyAgyError(combined, result.exitCode);
+    const kind =
+      classified.kind === "transient" ||
+      classified.kind === "rate_limit" ||
+      classified.kind === "tos_violation" ||
+      classified.kind === "validation_required"
+        ? classified.kind
+        : "authentication";
     const fallback = `Not signed in (exit code ${result.exitCode ?? "unknown"}).`;
-    return { loggedIn: false, exitCode: result.exitCode, summary: combined.length > 0 ? redactAndTrim(combined, 300) : fallback };
+    return {
+      loggedIn: false,
+      exitCode: result.exitCode,
+      kind,
+      summary: combined.length > 0 ? redactAndTrim(combined, 300) : fallback,
+    };
   }
 
   async fetchUsage(account: AccountProcessTarget, nowMs: number = Date.now()): Promise<UsageFetchResult> {

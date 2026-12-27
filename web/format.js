@@ -178,6 +178,7 @@ export function validateAliasInput(rawValue) {
 }
 
 export function strategyShort(strategy) {
+  if (strategy === "auto") return "자동";
   if (strategy === "reset_drain") return "Reset-Drain";
   if (strategy === "highest_remaining") return "잔여량 최대";
   return "Fill-First";

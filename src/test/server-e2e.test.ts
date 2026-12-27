@@ -45,7 +45,7 @@ test("E2E: GET /health and /api/overview", async () => {
   assert.equal(body.accounts.total, 2);
   assert.equal(body.accounts.ok, 2);
   assert.equal(body.accounts.exhaustedThirdParty, 2);
-  assert.equal(body.settings.strategy, "fill_first");
+  assert.equal(body.settings.strategy, "auto");
   assert.equal(body.settings.reservePct, 10);
   assert.equal(body.settings.maxConcurrentPerAccount, 2);
   assert.equal(body.activeRequests, 0);

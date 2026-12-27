@@ -19,14 +19,14 @@ OpenAI clients (curl, SDKs)        ACP clients (agy-gateway-acp)
 
 ## Features
 
-- Quota-aware multi-account routing with three policies: `fill_first`, `reset_drain`, and `highest_remaining`.
+- Quota-aware multi-account routing defaulting to `auto` (adaptive affinity, expiring-window drain, and concurrency-balanced headroom), with manual `fill_first`, `reset_drain`, and `highest_remaining` policies.
 - OpenAI-compatible `POST /v1/chat/completions` and `GET /v1/models`, with streaming SSE and non-streaming responses.
 - Multi-turn sticky conversation cache bridge. Continuation turns reuse the pinned account and agy conversation id when the message prefix matches byte for byte.
 - Isolated-account warm `agy server` reuse with idle shutdown. Host-mode accounts are never started or stopped by the warm manager.
 - Sleep-aware SSE idle watchdog. Host sleep and clock jumps rebase the silence timer instead of aborting the stream.
 - `agy-gateway-acp` multiplexer. Selects an account through the daemon and launches `agy --no-server acp` with that account's isolated HOME.
 - Local web console for overview, accounts, quotas, request logs, settings, and ACP clients.
-- Automatic failover across eligible accounts on transient errors, up to 2 hops.
+- Automatic failover across eligible accounts on transient errors (including DNS, dial, and TLS wake drops), up to 2 hops. Transient `agy login --status` transport failures preserve existing account status instead of flagging accounts as `needs_login`.
 - Secret redaction for OAuth codes, bearer tokens, labelled secrets, URL query credentials, and proxy userinfo in logs, errors, and API responses.
 
 ## Requirements
@@ -91,7 +91,7 @@ Runtime settings persisted in SQLite and editable from the console or `PATCH /ap
 
 | Setting | Default | Allowed values | Description |
 | --- | --- | --- | --- |
-| `strategy` | `fill_first` | `fill_first`, `reset_drain`, `highest_remaining` | Account selection policy |
+| `strategy` | `auto` | `auto`, `fill_first`, `reset_drain`, `highest_remaining` | Account selection policy. `auto` preserves sticky affinity, drains 5-hour windows within 60 minutes or weekly windows within 12 hours, then balances headroom, free concurrency slots, and an upcoming-reset bonus up to 15 points |
 | `reservePct` | `10` | 0 to 100 | Quota reserve floor in percent |
 | `maxConcurrentPerAccount` | `2` | 1 to 20 | Concurrent request cap per account |
 | `defaultCooldownMin` | `15` | 1 to 1440 | Base cooldown after rate-limit errors, doubling up to 60 minutes |

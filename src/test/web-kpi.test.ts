@@ -12,7 +12,13 @@ interface LogVm {
   readonly cacheReused: boolean;
 }
 
+interface AccountsKpi {
+  readonly value: string;
+  readonly foot: string;
+}
+
 interface ViewModelsModule {
+  readonly computeAccountsKpi: (overview: unknown, accounts: readonly unknown[], accountsLoaded?: boolean) => AccountsKpi;
   readonly computeCallsKpi: (logs: readonly unknown[], logsLoaded: boolean, overview: unknown) => CallsKpi;
   readonly computeCacheHitPct: (logs: readonly unknown[], logsLoaded: boolean, overview: unknown) => number | null;
   readonly buildLogVM: (log: unknown) => LogVm;
@@ -73,15 +79,20 @@ test("Step 3 retry keeps proxyUrl in every Step 2 error result and edit preserve
   assert.match(styles, /\.pool-meta \{ height: auto; flex-direction: column; align-items: flex-start;/u);
 });
 
-test("Strategy labels cover fill_first, reset_drain, and highest_remaining", async () => {
+test("Strategy labels cover auto, fill_first, reset_drain, and highest_remaining", async () => {
   const format = (await import(formatUrl)) as FormatModule;
+  assert.equal(format.strategyShort("auto"), "자동");
   assert.equal(format.strategyShort("fill_first"), "Fill-First");
   assert.equal(format.strategyShort("reset_drain"), "Reset-Drain");
   assert.equal(format.strategyShort("highest_remaining"), "잔여량 최대");
+  assert.equal(format.isStrategyMono("auto"), false);
   assert.equal(format.isStrategyMono("fill_first"), true);
   assert.equal(format.isStrategyMono("reset_drain"), true);
   assert.equal(format.isStrategyMono("highest_remaining"), false);
   const settings = webSource("render-settings.js");
+  assert.match(settings, /자동 최적화/u);
+  assert.match(settings, /settings-advanced/u);
+  assert.match(settings, /고급 설정/u);
   assert.match(settings, /reset_drain/u);
   assert.match(settings, /초기화 임박 우선/u);
   assert.match(settings, /Highest-Remaining/u);
@@ -91,6 +102,42 @@ test("Strategy labels cover fill_first, reset_drain, and highest_remaining", asy
   assert.match(settings, /격리 계정 워밍업 서버/u);
   assert.match(settings, /스트림 무응답 타임아웃/u);
   assert.match(settings, /Mac 슬립 클록 점프 자동 보정/u);
+});
+
+test("KPI #1 derives live counts from accounts instead of stale overview.accounts", async () => {
+  const module = (await import(viewModelsUrl)) as ViewModelsModule;
+  const staleOverview = {
+    accounts: { total: 1, paused: 0, needsLogin: 1, tosError: 0, disabled: 0 },
+  };
+  const liveAccounts = [{ id: "a", status: "ok" }];
+  assert.deepEqual(module.computeAccountsKpi(staleOverview, liveAccounts, true), {
+    value: "1 / 1",
+    foot: "일시정지 0 · 사용 불가 0",
+  });
+  assert.deepEqual(module.computeAccountsKpi(staleOverview, liveAccounts), {
+    value: "1 / 1",
+    foot: "일시정지 0 · 사용 불가 0",
+  });
+  assert.deepEqual(
+    module.computeAccountsKpi(
+      staleOverview,
+      [
+        { id: "a", status: "ok" },
+        { id: "b", status: "paused" },
+        { id: "c", status: "disabled" },
+        { id: "d", status: "tos_error" },
+      ],
+      true,
+    ),
+    {
+      value: "1 / 4",
+      foot: "일시정지 1 · 사용 불가 2",
+    },
+  );
+  assert.deepEqual(module.computeAccountsKpi(staleOverview, [], false), {
+    value: "0 / 1",
+    foot: "일시정지 0 · 사용 불가 1",
+  });
 });
 
 test("KPI #4 subtitle appends cache hit rate from overview or logs", async () => {

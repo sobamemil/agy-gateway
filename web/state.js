@@ -1,5 +1,5 @@
 export const DEFAULT_SETTINGS = Object.freeze({
-  strategy: "fill_first",
+  strategy: "auto",
   reservePct: 10,
   maxConcurrentPerAccount: 2,
   defaultCooldownMin: 15,
@@ -35,6 +35,7 @@ export const store = {
   settingsDirty: false,
   settingsInvalid: false,
   settingsFieldErrors: {},
+  settingsAdvancedOpen: null,
   lastPollAt: 0,
   lastRefreshAt: null,
   globalRefreshFailed: false,

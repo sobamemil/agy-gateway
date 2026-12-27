@@ -1,10 +1,18 @@
-import { h, clear, sk, buildBanner, emptyBlock, makeButton, setBusy } from "./dom.js";
+import { h, clear, sk, pill, buildBanner, emptyBlock, makeButton, setBusy } from "./dom.js";
 import { icon } from "./icons.js";
 import { store, actions, DEFAULT_SETTINGS } from "./state.js";
 import { formatClock } from "./format.js";
 
+const AUTO_DESC = "대화가 이어지면 같은 계정을 유지하고, 초기화가 임박한 잔여량을 먼저 쓰며, 혼잡하거나 한도에 도달한 계정은 자동으로 우회합니다.";
+const AUTO_HIGHLIGHTS = [
+  { title: "멀티턴 캐시 재사용", desc: "같은 대화의 다음 턴을 동일 계정으로 유지합니다." },
+  { title: "초기화 임박 잔여량 우선", desc: "5시간 60분·주간 12시간 이내 초기화 계정을 먼저 씁니다." },
+  { title: "혼잡·한도 도달 시 자동 우회", desc: "여유 슬롯과 잔여량을 계산해 혼잡한 계정을 피합니다." },
+];
+
 export const STRATEGY_OPTIONS = [
-  { value: "fill_first", title: "Fill-First", sub: "주력 집중", tag: "권장", desc: "우선순위가 높은 계정부터 잔여량을 채웁니다. 예비 잔여량 아래로 내려가면 다음 계정을 씁니다." },
+  { value: "auto", title: "자동 최적화", sub: "기본값", tag: "권장", desc: AUTO_DESC },
+  { value: "fill_first", title: "Fill-First", sub: "주력 집중", tag: null, desc: "우선순위가 높은 계정부터 잔여량을 채웁니다. 예비 잔여량 아래로 내려가면 다음 계정을 씁니다." },
   { value: "reset_drain", title: "Reset-Drain", sub: "초기화 임박 우선", tag: null, desc: "초기화가 임박한 계정부터 남은 잔여량을 먼저 씁니다. 곧 사라질 잔여량을 놓치지 않을 때 유용합니다." },
   { value: "highest_remaining", title: "Highest-Remaining", sub: "잔여량 최대", tag: null, desc: "5시간·주간 중 더 적은 잔여량이 가장 높은 계정을 먼저 씁니다." },
 ];
@@ -25,7 +33,7 @@ export const TOGGLE_FIELDS = [
 ];
 
 export function normalizeStrategy(value) {
-  return value === "reset_drain" || value === "highest_remaining" ? value : "fill_first";
+  return value === "fill_first" || value === "reset_drain" || value === "highest_remaining" ? value : "auto";
 }
 
 function toggleValue(source, key) {
@@ -112,15 +120,71 @@ function draftState() {
 }
 
 function buildSkeleton() {
-  const blocks = [];
-  for (let group = 0; group < 4; group += 1) {
-    blocks.push(sk(120, 14));
-    const rows = group === 0 ? 1 : group === 2 ? 4 : 2;
-    for (let row = 0; row < rows; row += 1) {
-      blocks.push(h("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: "16px" } }, sk(140, 14), sk(168, 38, 6)));
-    }
+  return h(
+    "div",
+    { class: "settings-panel", "aria-busy": "true" },
+    h(
+      "div",
+      { class: "settings-skeleton" },
+      sk(120, 16),
+      sk("100%", 36),
+      sk("100%", 56, 8),
+      h("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: "16px" } }, sk(100, 14), sk(120, 14)),
+    ),
+  );
+}
+
+function switchToAuto(state) {
+  if (store.saving || state.draft.strategy === "auto") {
+    return;
   }
-  return h("div", { class: "settings-panel", "aria-busy": "true" }, h("div", { class: "settings-skeleton" }, blocks));
+  state.draft.strategy = "auto";
+  store.savedAt = null;
+  store.saveError = false;
+  actions.renderSettings();
+}
+
+function buildAutoHeroCard(state, saving) {
+  const isAuto = normalizeStrategy(state.draft.strategy) === "auto";
+  const badgeSlot = h(
+    "div",
+    { class: "settings-auto-card__status" },
+    isAuto ? pill("ok", "적용 중") : pill("wait", "수동 모드"),
+  );
+  if (!isAuto) {
+    const resetAuto = makeButton({
+      variant: "ghost",
+      label: "자동 최적화로 전환",
+      onClick: () => switchToAuto(state),
+      className: "settings-auto-switch",
+    });
+    resetAuto.disabled = saving;
+    badgeSlot.append(resetAuto);
+  }
+  const list = h(
+    "ul",
+    { class: "settings-auto-list" },
+    AUTO_HIGHLIGHTS.map((item) =>
+      h(
+        "li",
+        { class: "settings-auto-list__item" },
+        h("span", { class: "settings-auto-list__title", text: item.title }),
+        h("span", { class: "settings-auto-list__desc", text: item.desc }),
+      ),
+    ),
+  );
+  return h(
+    "section",
+    { class: `settings-auto-card${isAuto ? " is-active" : " is-manual"}`, "aria-labelledby": "settings-auto-title" },
+    h(
+      "div",
+      { class: "settings-auto-card__head" },
+      h("div", { class: "settings-auto-card__heading" }, h("h3", { class: "settings-auto-card__title", id: "settings-auto-title", text: "자동 최적화" })),
+      badgeSlot,
+    ),
+    h("p", { class: "settings-auto-card__desc", text: AUTO_DESC }),
+    list,
+  );
 }
 
 function buildRadioRow(option, selected, disabled) {
@@ -150,10 +214,7 @@ function buildStrategyGroup(state, saving, toggleBuilder) {
     state.draft.strategy = value;
     store.savedAt = null;
     store.saveError = false;
-    for (const entry of entries) {
-      entry.row.classList.toggle("is-selected", entry.option.value === value);
-    }
-    actions.updateSettingsUi();
+    actions.renderSettings();
   };
   for (const entry of entries) {
     entry.input.addEventListener("change", () => onChange(entry.option.value));
@@ -261,8 +322,8 @@ function paintFeedback(feedback, state) {
   clear(feedback);
 }
 
-function createUiRefs(fields, saveButton, resetButton, feedback, panel) {
-  const refs = { fields, saveButton, resetButton, feedback, panel };
+function createUiRefs(fields, saveButton, resetButton, feedback, advancedStatus, panel) {
+  const refs = { fields, saveButton, resetButton, feedback, advancedStatus, panel };
   actions.updateSettingsUi = () => {
     const state = draftState();
     store.settingsDirty = state.dirty;
@@ -270,6 +331,8 @@ function createUiRefs(fields, saveButton, resetButton, feedback, panel) {
     refs.saveButton.disabled = store.saving || !state.dirty || !state.valid;
     refs.resetButton.classList.toggle("is-placeholder", !state.differs);
     refs.resetButton.disabled = store.saving;
+    refs.advancedStatus.textContent = state.differs ? "사용자 지정 적용 중" : "기본값 사용 중";
+    refs.advancedStatus.classList.toggle("is-custom", state.differs);
     paintFeedback(refs.feedback, state);
     actions.updateTabDot();
   };
@@ -281,20 +344,52 @@ function rowsForGroup(groupKey) {
 }
 
 function buildOptimizeRows(state, saving, fields) {
-  const rows = [];
-  rows.push(buildToggleRow(TOGGLE_FIELDS[1], state, saving));
-  rows.push(buildNumberRow(rowsForGroup("optimize")[0], state, saving, fields));
-  rows.push(buildToggleRow(TOGGLE_FIELDS[2], state, saving));
-  rows.push(buildNumberRow(rowsForGroup("optimize")[1], state, saving, fields));
-  return rows;
+  return [
+    buildToggleRow(TOGGLE_FIELDS[1], state, saving),
+    buildNumberRow(rowsForGroup("optimize")[0], state, saving, fields),
+    buildToggleRow(TOGGLE_FIELDS[2], state, saving),
+    buildNumberRow(rowsForGroup("optimize")[1], state, saving, fields),
+  ];
 }
 
-function buildPanelDom(state, saving, fields) {
+function buildAdvancedSection(state, saving, fields) {
   const toggleBuilder = (field, currentState, busy) => buildToggleRow(field, currentState, busy);
   const strategyGroup = buildStrategyGroup(state, saving, toggleBuilder);
   const protectionRows = rowsForGroup("protect").map((field) => buildNumberRow(field, state, saving, fields));
   const optimizeRows = buildOptimizeRows(state, saving, fields);
   const refreshRow = buildNumberRow(rowsForGroup("refresh")[0], state, saving, fields);
+  const statusNode = h("span", {
+    class: `settings-advanced__status${state.differs ? " is-custom" : ""}`,
+    text: state.differs ? "사용자 지정 적용 중" : "기본값 사용 중",
+  });
+  const isOpen = store.settingsAdvancedOpen === null ? state.differs : Boolean(store.settingsAdvancedOpen);
+  const details = h(
+    "details",
+    { class: "settings-advanced", open: isOpen },
+    h(
+      "summary",
+      { class: "settings-advanced__summary" },
+      h("span", { class: "settings-advanced__title" }, icon("chevron-right", 14), h("span", { text: "고급 설정" })),
+      statusNode,
+    ),
+    h(
+      "div",
+      { class: "settings-advanced__body" },
+      strategyGroup,
+      h("div", { class: "settings-group", role: "group", "aria-labelledby": "settings-group-protect" }, h("h3", { class: "settings-group__head", id: "settings-group-protect", text: "보호 및 제한" }), h("div", { class: "settings-group__rows" }, protectionRows)),
+      h("div", { class: "settings-group", role: "group", "aria-labelledby": "settings-group-optimize" }, h("h3", { class: "settings-group__head", id: "settings-group-optimize", text: "호출 최적화" }), h("div", { class: "settings-group__rows" }, optimizeRows)),
+      h("div", { class: "settings-group", role: "group", "aria-labelledby": "settings-group-refresh" }, h("h3", { class: "settings-group__head", id: "settings-group-refresh", text: "자동 갱신" }), h("div", { class: "settings-group__rows" }, refreshRow)),
+    ),
+  );
+  details.addEventListener("toggle", () => {
+    store.settingsAdvancedOpen = details.open;
+  });
+  return { details, statusNode };
+}
+
+function buildPanelDom(state, saving, fields) {
+  const autoHero = buildAutoHeroCard(state, saving);
+  const advanced = buildAdvancedSection(state, saving, fields);
   const resetButton = makeButton({ variant: "ghost", label: "기본값으로 되돌리기", onClick: () => actions.resetSettingsDraft(), className: "settings-reset" });
   resetButton.classList.toggle("is-placeholder", !state.differs);
   resetButton.disabled = saving;
@@ -311,17 +406,15 @@ function buildPanelDom(state, saving, fields) {
   const panel = h(
     "div",
     { class: "settings-panel" },
-    strategyGroup,
-    h("div", { class: "settings-group", role: "group", "aria-labelledby": "settings-group-protect" }, h("h3", { class: "settings-group__head", id: "settings-group-protect", text: "보호 및 제한" }), h("div", { class: "settings-group__rows" }, protectionRows)),
-    h("div", { class: "settings-group", role: "group", "aria-labelledby": "settings-group-optimize" }, h("h3", { class: "settings-group__head", id: "settings-group-optimize", text: "호출 최적화" }), h("div", { class: "settings-group__rows" }, optimizeRows)),
-    h("div", { class: "settings-group", role: "group", "aria-labelledby": "settings-group-refresh" }, h("h3", { class: "settings-group__head", id: "settings-group-refresh", text: "자동 갱신" }), h("div", { class: "settings-group__rows" }, refreshRow)),
+    autoHero,
+    advanced.details,
     bannerSlot,
     h("div", { class: "settings-footer" }, resetButton, h("div", { class: "settings-footer__end" }, feedback, saveButton)),
   );
   if (saving) {
     panel.setAttribute("aria-busy", "true");
   }
-  return { panel, resetButton, feedback, saveButton };
+  return { panel, resetButton, feedback, saveButton, advancedStatus: advanced.statusNode };
 }
 
 function wireFieldEvents(fields) {
@@ -379,9 +472,9 @@ export function renderSettings() {
   const state = draftState();
   const saving = Boolean(store.saving);
   const fields = [];
-  const { panel, resetButton, feedback, saveButton } = buildPanelDom(state, saving, fields);
+  const { panel, resetButton, feedback, saveButton, advancedStatus } = buildPanelDom(state, saving, fields);
   clear(slot, panel);
-  createUiRefs(fields, saveButton, resetButton, feedback, panel);
+  createUiRefs(fields, saveButton, resetButton, feedback, advancedStatus, panel);
   wireFieldEvents(fields);
   store.settingsDirty = state.dirty;
   store.settingsInvalid = !state.valid;

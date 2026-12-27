@@ -58,8 +58,8 @@ test("ACP routing: select endpoint respects buckets, policy, concurrency events,
   assert.equal(geminiBody.account.alias, "alpha");
   assert.equal(geminiBody.bucket, "gemini");
   assert.equal(geminiBody.interface, "acp");
-  assert.equal(geminiBody.policy, "fill_first");
-  assert.equal(geminiBody.reason, "fill_first_below_reserve");
+  assert.equal(geminiBody.policy, "auto");
+  assert.equal(geminiBody.reason, "auto_below_reserve");
   assert.equal(geminiBody.effectiveRemainingPct, 5.75);
   assert.equal(typeof geminiBody.account.homePath, "string");
 
@@ -88,7 +88,7 @@ test("ACP routing: select endpoint respects buckets, policy, concurrency events,
   assert.equal(await postAcpEvent(harness, { event: "session_end", sessionId: "sess-1", accountId: "acc-alpha" }), 202);
   assert.equal(await alphaConcurrency(harness), 1);
   const afterOneEnds = await select(harness, "interface=acp&bucket=gemini");
-  assert.equal((afterOneEnds.body as SelectionOk).account.alias, "alpha");
+  assert.equal((afterOneEnds.body as SelectionOk).account.alias, "beta", "auto prefers lower active concurrency");
 
   assert.equal(await postAcpEvent(harness, { event: "exit_status", sessionId: "sess-2", accountId: "acc-alpha", exitCode: 0 }), 202);
   assert.equal(await alphaConcurrency(harness), 0);

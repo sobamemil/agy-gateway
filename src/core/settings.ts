@@ -55,10 +55,10 @@ function validateNumberInRange(
 }
 
 function validateStrategy(value: unknown): ValidationResult<RoutingPolicy> {
-  if (value === "fill_first" || value === "reset_drain" || value === "highest_remaining") {
+  if (value === "auto" || value === "fill_first" || value === "reset_drain" || value === "highest_remaining") {
     return { ok: true, value };
   }
-  return { ok: false, error: "strategy must be fill_first, reset_drain, or highest_remaining." };
+  return { ok: false, error: "strategy must be auto, fill_first, reset_drain, or highest_remaining." };
 }
 
 function validateBoolean(value: unknown, name: string): ValidationResult<boolean> {

@@ -38,7 +38,7 @@ function renderAccountsKpi(valueSlot, footSlot) {
     clear(footSlot, sk(150, 12));
     return;
   }
-  const kpi = computeAccountsKpi(store.overview, store.accounts);
+  const kpi = computeAccountsKpi(store.overview, store.accounts, store.accountsLoaded);
   clear(valueSlot, kpi.value);
   clear(footSlot, kpi.foot);
 }

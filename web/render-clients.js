@@ -40,7 +40,7 @@ export function formatCheckDetail(item) {
   return String(item.detail ?? "");
 }
 
-const AGENT_NAME = "antigravity-pool";
+const ACP_COMMAND = "agy-gateway-acp --bucket auto";
 const SAMPLE_MODEL = "gemini-4-neon";
 
 function gatewayBaseUrl() {
@@ -214,29 +214,29 @@ function buildOpenCodeCard(baseUrl) {
   return card;
 }
 
-const PASEO_VIEW = {
-  ready: { pill: "ok", labelKey: "clients.paseoReadyLabel", textKey: "clients.paseoReady", actionKey: null },
-  loading: { pill: "wait", labelKey: "chrome.checking", textKey: "clients.paseoLoading", actionKey: null },
-  no_accounts: { pill: "warn", labelKey: "clients.paseoNoAccountsLabel", textKey: "clients.paseoNoAccounts", actionKey: "clients.recheckStatus" },
-  busy: { pill: "warn", labelKey: "clients.paseoBusyLabel", textKey: "clients.paseoBusy", actionKey: "clients.recheckStatus" },
-  auth_required: { pill: "warn", labelKey: "clients.paseoAuthLabel", textKey: "clients.paseoAuth", actionKey: "clients.recheck" },
-  forbidden: { pill: "danger", labelKey: "clients.paseoForbiddenLabel", textKey: "clients.paseoForbidden", actionKey: "clients.recheck" },
-  error: { pill: "danger", labelKey: "clients.paseoErrorLabel", textKey: "clients.paseoError", actionKey: "clients.recheck" },
+const ACP_VIEW = {
+  ready: { pill: "ok", labelKey: "clients.acpReadyLabel", textKey: "clients.acpReady", actionKey: null },
+  loading: { pill: "wait", labelKey: "chrome.checking", textKey: "clients.acpLoading", actionKey: null },
+  no_accounts: { pill: "warn", labelKey: "clients.acpNoAccountsLabel", textKey: "clients.acpNoAccounts", actionKey: "clients.recheckStatus" },
+  busy: { pill: "warn", labelKey: "clients.acpBusyLabel", textKey: "clients.acpBusy", actionKey: "clients.recheckStatus" },
+  auth_required: { pill: "warn", labelKey: "clients.acpAuthLabel", textKey: "clients.acpAuth", actionKey: "clients.recheck" },
+  forbidden: { pill: "danger", labelKey: "clients.acpForbiddenLabel", textKey: "clients.acpForbidden", actionKey: "clients.recheck" },
+  error: { pill: "danger", labelKey: "clients.acpErrorLabel", textKey: "clients.acpError", actionKey: "clients.recheck" },
 };
 
-function buildPaseoCard() {
-  const stateKey = store.paseo?.state ?? "loading";
-  const view = PASEO_VIEW[stateKey] ?? PASEO_VIEW.loading;
+function buildAcpCard() {
+  const stateKey = store.acp?.state ?? "loading";
+  const view = ACP_VIEW[stateKey] ?? ACP_VIEW.loading;
   const card = h(
     "article",
     { class: "client-card" },
-    h("div", { class: "client-card__head" }, h("h3", { class: "client-card__title", text: t("clients.paseoTitle") }), pill(view.pill, t(view.labelKey))),
-    h("p", { class: "client-card__desc", text: t("clients.paseoDesc") }),
+    h("div", { class: "client-card__head" }, h("h3", { class: "client-card__title", text: t("clients.acpTitle") }), pill(view.pill, t(view.labelKey))),
+    h("p", { class: "client-card__desc", text: t("clients.acpDesc") }),
   );
-  const content = h("div", { class: "client-card__content" }, buildCopyField(t("clients.agentName"), AGENT_NAME));
-  const status = h("div", { class: "paseo-status" }, h("div", { text: t(view.textKey) }));
+  const content = h("div", { class: "client-card__content" }, buildCopyField(t("clients.acpCommand"), ACP_COMMAND));
+  const status = h("div", { class: "acp-status" }, h("div", { text: t(view.textKey) }));
   if (view.actionKey) {
-    status.append(h("button", { type: "button", class: "btn btn--secondary paseo-status__action", text: t(view.actionKey), onClick: () => actions.checkPaseo() }));
+    status.append(h("button", { type: "button", class: "btn btn--secondary acp-status__action", text: t(view.actionKey), onClick: () => actions.checkAcp() }));
   }
   content.append(status);
   card.append(content);
@@ -280,6 +280,6 @@ export function renderClients() {
   const slot = document.getElementById("clients-slot");
   if (!slot) return;
   const baseUrl = gatewayBaseUrl();
-  const grid = h("div", { class: "client-grid" }, buildEndpointTesterCard(baseUrl), buildOpenCodeCard(baseUrl), buildPaseoCard(), buildSdkCard(baseUrl));
+  const grid = h("div", { class: "client-grid" }, buildEndpointTesterCard(baseUrl), buildOpenCodeCard(baseUrl), buildAcpCard(), buildSdkCard(baseUrl));
   clear(slot, grid);
 }

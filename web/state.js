@@ -58,7 +58,7 @@ export const store = {
   activeTab: "accounts",
   logFilter: "all",
   logQuery: "",
-  paseo: { state: "loading" },
+  acp: { state: "loading" },
   hostConnecting: false,
   hostConnectError: false,
   highlightAlias: null,

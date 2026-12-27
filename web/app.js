@@ -286,23 +286,23 @@ async function afterAccountAdded(alias) {
   renderHeader(); renderKpis(); updateTabDot();
 }
 
-async function checkPaseo() {
-  store.paseo = { state: "loading" };
+async function checkAcp() {
+  store.acp = { state: "loading" };
   renderClients();
   const res = await api.probeAcpRoute();
   trackAuthBatch([res]);
   if (res.status === 401) {
-    store.paseo = { state: "auth_required" };
+    store.acp = { state: "auth_required" };
   } else if (res.status === 403) {
-    store.paseo = { state: "forbidden" };
+    store.acp = { state: "forbidden" };
   } else if (res.ok && res.data?.ok === true) {
-    store.paseo = { state: "ready" };
+    store.acp = { state: "ready" };
   } else if (res.ok && res.data?.ok === false && res.data?.reason === "no_accounts") {
-    store.paseo = { state: "no_accounts" };
+    store.acp = { state: "no_accounts" };
   } else if (res.ok && res.data?.ok === false) {
-    store.paseo = { state: "busy", reason: typeof res.data?.reason === "string" ? res.data.reason : "" };
+    store.acp = { state: "busy", reason: typeof res.data?.reason === "string" ? res.data.reason : "" };
   } else {
-    store.paseo = { state: "error" };
+    store.acp = { state: "error" };
   }
   renderClients();
 }
@@ -378,7 +378,7 @@ async function boot() {
   if (store.analyticsRange !== "24h" && !store.analyticsReport && !store.analyticsLoading) {
     void loadAnalyticsReport(store.analyticsRange);
   }
-  actions.checkPaseo();
+  actions.checkAcp();
   schedulePoll(intervalMs());
 }
 
@@ -452,7 +452,7 @@ function init() {
   actions.resetSettingsDraft = resetSettingsDraft;
   actions.saveSettings = () => void saveSettings();
   actions.afterAccountAdded = (alias) => void afterAccountAdded(alias);
-  actions.checkPaseo = () => void checkPaseo();
+  actions.checkAcp = () => void checkAcp();
   actions.markOffline = markOffline;
   actions.applyAccountUpdate = applyAccountUpdate;
   bindHeader();

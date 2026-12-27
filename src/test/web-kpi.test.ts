@@ -299,8 +299,8 @@ test("v0.3/v0.4 formatters, savings KPI, log search filter, theme and drawer con
   assert.match(clientsJs, /clients\.auth401/u);
   assert.match(clientsJs, /clients\.auth403/u);
   assert.match(clientsJs, /clients\.authUnknown/u);
-  assert.match(clientsJs, /clients\.paseoNoAccountsLabel/u);
-  assert.match(clientsJs, /clients\.paseoBusyLabel/u);
+  assert.match(clientsJs, /clients\.acpNoAccountsLabel/u);
+  assert.match(clientsJs, /clients\.acpBusyLabel/u);
   const apiJs = webSource("api.js");
   assert.match(apiJs, /const \{ timeoutMs = null/u);
   assert.match(apiJs, /timeoutMs: PROBE_TIMEOUT_MS/u);

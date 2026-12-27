@@ -461,3 +461,22 @@ test("settings validation, row banners, apiTest checks, and query locale clicks 
   const prefsJs = readFileSync(new URL("render-preferences.js", webDirUrl), "utf8");
   assert.match(prefsJs, /getLocale\(\) !== opt\.key \|\| hadQueryOverride/u);
 });
+
+test("web/ and README.md contain zero private harness references", () => {
+  const forbidden = /paseo|antigravity-pool/iu;
+  const targets: Array<{ label: string; content: string }> = [
+    ...readdirSync(webDirUrl)
+      .filter((name) => name.endsWith(".js") || name.endsWith(".html") || name.endsWith(".css"))
+      .map((name) => ({ label: `web/${name}`, content: readFileSync(new URL(name, webDirUrl), "utf8") })),
+    { label: "README.md", content: readFileSync(new URL("../../README.md", import.meta.url), "utf8") },
+  ];
+  const offenders: string[] = [];
+  for (const target of targets) {
+    target.content.split("\n").forEach((line, idx) => {
+      if (forbidden.test(line)) {
+        offenders.push(`${target.label}:${idx + 1}: ${line.trim()}`);
+      }
+    });
+  }
+  assert.deepEqual(offenders, [], `Found forbidden private harness references:\n${offenders.join("\n")}`);
+});

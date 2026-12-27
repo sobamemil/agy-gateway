@@ -144,6 +144,13 @@ function skeletonCard() {
   );
 }
 
+export function formatRowBannerText(banner) {
+  if (!banner || typeof banner !== "object" || !banner.actionKey) {
+    return "";
+  }
+  return t("account.actionFailed", { alias: banner.alias, action: t(banner.actionKey) });
+}
+
 function buildBanners() {
   const nodes = [];
   if (store.partialBanner) {
@@ -157,10 +164,11 @@ function buildBanners() {
     );
   }
   if (store.rowBanner) {
+    const bannerText = formatRowBannerText(store.rowBanner);
     nodes.push(
       buildBanner({
         kind: "warning",
-        text: store.rowBanner.text,
+        text: bannerText,
         actionLabel: t("common.retry"),
         onAction: () => {
           const retry = store.rowBanner?.retry;

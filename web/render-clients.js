@@ -1,8 +1,44 @@
 import { h, clear, pill, makeButton, setBusy } from "./dom.js";
 import { copyButton } from "./copy.js";
 import { store, actions } from "./state.js";
-import { formatClock, formatLatency } from "./format.js";
+import { formatClock, formatLatency, strategyShort } from "./format.js";
 import { t } from "./i18n.js";
+
+const ACP_REASON_KEYS = new Map([
+  ["no_accounts", "acp.no_accounts"],
+  ["no_eligible_accounts", "acp.no_eligible_accounts"],
+  ["all_exhausted", "acp.all_exhausted"],
+  ["all_cooling_down", "acp.all_cooling_down"],
+  ["all_at_capacity", "acp.all_at_capacity"],
+]);
+
+export function formatCheckLabel(item) {
+  if (item.kind === "health") return "GET /health";
+  if (item.kind === "models") return "GET /v1/models";
+  if (item.kind === "acp") return t("acp.probeLabel");
+  return String(item.label ?? "");
+}
+
+function formatProbeError(item) {
+  if (item.thrown) return t("common.unknownError");
+  if (item.timedOut) return t("common.timeout");
+  if (item.status === 401) return t("common.http401");
+  if (item.status === 403) return t("common.http403");
+  return t("common.httpFail", { status: item.status || t("common.connectFailed") });
+}
+
+export function formatCheckDetail(item) {
+  if (item.thrown || item.timedOut || (typeof item.status === "number" && (item.status === 0 || item.status >= 400))) {
+    return formatProbeError(item);
+  }
+  if (item.kind === "health") return t("acp.healthOk", { version: item.version ?? "?" });
+  if (item.kind === "models") return t("acp.modelsOk", { count: item.modelsCount ?? 0 });
+  if (item.kind === "acp") {
+    if (item.ok && item.policy) return t("acp.probeOk", { strategy: strategyShort(item.policy) });
+    return t(ACP_REASON_KEYS.get(item.reason) ?? "acp.unroutable");
+  }
+  return String(item.detail ?? "");
+}
 
 const AGENT_NAME = "antigravity-pool";
 const SAMPLE_MODEL = "gemini-4-neon";
@@ -132,8 +168,8 @@ function buildEndpointTesterCard(baseUrl) {
             "div",
             { class: "check-item__main" },
             pill(item.ok ? "ok" : "danger", item.ok ? t("clients.pass") : t("clients.fail")),
-            h("span", { class: "check-item__label mono", text: item.label }),
-            h("span", { class: "check-item__detail", text: item.detail }),
+            h("span", { class: "check-item__label mono", text: formatCheckLabel(item) }),
+            h("span", { class: "check-item__detail", text: formatCheckDetail(item) }),
           ),
           h("span", { class: "check-item__latency mono", text: formatLatency(item.latencyMs) }),
         ),

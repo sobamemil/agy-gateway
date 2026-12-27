@@ -138,7 +138,7 @@ curl http://127.0.0.1:2466/v1/chat/completions \
   }'
 ```
 
-Pass `X-Session-Id` or `prompt_cache_key` to explicitly pin a conversation thread across turns.
+Pass `X-Session-Id` or `prompt_cache_key` as HTTP request headers to explicitly pin a conversation thread across turns.
 
 ### OpenAI Python SDK
 

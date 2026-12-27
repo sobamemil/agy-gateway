@@ -54,20 +54,24 @@ export function draftFromSettings(settings) {
   return draft;
 }
 
-export function validateSettingsField(field, rawValue) {
+export function validateSettingsFieldKey(field, rawValue) {
   const raw = String(rawValue ?? "").trim();
-  const msg = t(field.errorKey);
-  if (!/^-?\d+$/.test(raw)) return msg;
+  if (!/^-?\d+$/.test(raw)) return field.errorKey;
   const value = Number.parseInt(raw, 10);
-  return value < field.min || value > field.max ? msg : "";
+  return value < field.min || value > field.max ? field.errorKey : "";
+}
+
+export function validateSettingsField(field, rawValue) {
+  const key = validateSettingsFieldKey(field, rawValue);
+  return key ? t(key) : "";
 }
 
 export function validateSettingsDraft(draft) {
   const errors = {};
   let valid = true;
   for (const field of NUMBER_FIELDS) {
-    const message = validateSettingsField(field, draft[field.key]);
-    if (message) { errors[field.key] = message; valid = false; }
+    const errorKey = validateSettingsFieldKey(field, draft[field.key]);
+    if (errorKey) { errors[field.key] = errorKey; valid = false; }
   }
   return { valid, errors };
 }
@@ -246,7 +250,8 @@ function buildNumberRow(field, state, saving, handlers) {
     disabled: saving,
     "aria-describedby": `setting-${field.key}-error`,
   });
-  const errorText = store.settingsFieldErrors?.[field.key] ?? "";
+  const errorKey = store.settingsFieldErrors?.[field.key] ?? "";
+  const errorText = errorKey ? t(errorKey) : "";
   if (errorText) {
     input.classList.add("is-invalid");
     input.setAttribute("aria-invalid", "true");
@@ -373,9 +378,9 @@ function wireFieldEvents(fields) {
       actions.updateSettingsUi();
     });
     entry.input.addEventListener("blur", () => {
-      const message = validateSettingsField(entry.field, entry.input.value);
-      store.settingsFieldErrors = { ...(store.settingsFieldErrors ?? {}), [entry.field.key]: message };
-      paintFieldError(entry, message);
+      const errorKey = validateSettingsFieldKey(entry.field, entry.input.value);
+      store.settingsFieldErrors = { ...(store.settingsFieldErrors ?? {}), [entry.field.key]: errorKey };
+      paintFieldError(entry, errorKey ? t(errorKey) : "");
       actions.updateSettingsUi();
     });
   }

@@ -19,13 +19,6 @@ import { applyAccountUpdate } from "./accounts-actions.js";
 
 const TAB_ORDER = ["accounts", "reports", "logs", "clients", "settings"];
 const TAB_HASH = { accounts: "#accounts", reports: "#reports", logs: "#logs", clients: "#clients", settings: "#settings" };
-const ACP_REASON_KEYS = new Map([
-  ["no_accounts", "acp.no_accounts"],
-  ["no_eligible_accounts", "acp.no_eligible_accounts"],
-  ["all_exhausted", "acp.all_exhausted"],
-  ["all_cooling_down", "acp.all_cooling_down"],
-  ["all_at_capacity", "acp.all_at_capacity"],
-]);
 const POLL_LOG_LIMIT = 500;
 const OFFLINE_RETRY_MS = 10_000;
 let pollTimer = null;
@@ -174,32 +167,15 @@ async function loadAnalyticsReport(range = store.analyticsRange) {
   if (store.activeTab === "clients") renderClients();
 }
 
-function formatProbeError(res) {
-  if (res.timedOut) return t("common.timeout");
-  if (res.status === 401) return t("common.http401");
-  if (res.status === 403) return t("common.http403");
-  return t("common.httpFail", { status: res.status || t("common.connectFailed") });
-}
-
-function describeAcpProbe(r) {
-  if (!r.ok) return { ok: false, text: formatProbeError(r) };
-  if (r.data?.ok === true && typeof r.data?.policy === "string") {
-    return { ok: true, text: t("acp.probeOk", { strategy: strategyShort(r.data.policy) }) };
-  }
-  const reason = typeof r.data?.reason === "string" ? r.data.reason : "";
-  const reasonKey = ACP_REASON_KEYS.get(reason) ?? "acp.unroutable";
-  return { ok: false, text: t(reasonKey) };
-}
-
-async function measureCheck(label, fn, describe) {
+async function measureProbe(kind, fn, extract) {
   const start = performance.now();
   try {
     const res = await fn();
     const latencyMs = Math.max(1, Math.round(performance.now() - start));
-    const detail = describe(res);
-    return { label, ok: Boolean(detail.ok), detail: detail.text, latencyMs, status: res.status };
+    const fields = extract(res);
+    return { kind, latencyMs, status: res.status ?? 0, timedOut: Boolean(res.timedOut), thrown: false, ...fields };
   } catch {
-    return { label, ok: false, detail: t("common.unknownError"), latencyMs: Math.max(1, Math.round(performance.now() - start)), status: 0 };
+    return { kind, ok: false, latencyMs: Math.max(1, Math.round(performance.now() - start)), status: 0, timedOut: false, thrown: true };
   }
 }
 
@@ -209,16 +185,22 @@ async function runApiConnectionTest() {
   renderClients();
   try {
     const checks = await Promise.all([
-      measureCheck("GET /health", () => api.checkHealth(), (r) => ({
+      measureProbe("health", () => api.checkHealth(), (r) => ({
         ok: r.ok && r.data?.status === "ok",
-        text: r.ok ? t("acp.healthOk", { version: r.data?.version ?? "?" }) : formatProbeError(r),
+        version: r.ok ? String(r.data?.version ?? "?") : null,
       })),
-      measureCheck("GET /v1/models", () => api.getModels(), (r) => {
+      measureProbe("models", () => api.getModels(), (r) => {
         const count = Array.isArray(r.data?.data) ? r.data.data.length : 0;
         if (r.ok && Array.isArray(r.data?.data)) store.models = r.data.data;
-        return { ok: r.ok && count > 0, text: r.ok ? t("acp.modelsOk", { count }) : formatProbeError(r) };
+        return { ok: r.ok && count > 0, modelsCount: r.ok ? count : null };
       }),
-      measureCheck(t("acp.probeLabel"), () => api.probeAcpRoute(), describeAcpProbe),
+      measureProbe("acp", () => api.probeAcpRoute(), (r) => {
+        if (!r.ok) return { ok: false, policy: null, reason: null };
+        if (r.data?.ok === true && typeof r.data?.policy === "string") {
+          return { ok: true, policy: r.data.policy, reason: null };
+        }
+        return { ok: false, policy: null, reason: typeof r.data?.reason === "string" ? r.data.reason : "" };
+      }),
     ]);
     trackAuthBatch(checks.slice(1).map((c) => ({ status: c.status, ok: c.status >= 200 && c.status < 300 })));
     store.apiTest = { state: "done", ranAt: new Date(), checks };

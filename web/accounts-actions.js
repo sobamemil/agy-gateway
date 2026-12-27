@@ -97,7 +97,7 @@ export async function moveAccount(vm, delta) {
     actions.renderKpis();
     return;
   }
-  store.rowBanner = { text: t("account.actionFailed", { alias: vm.alias, action: t("account.actionReorder") }), retry: () => moveAccount(vm, delta) };
+  store.rowBanner = { alias: vm.alias, actionKey: "account.actionReorder", retry: () => moveAccount(vm, delta) };
   actions.renderAccounts();
 }
 
@@ -112,7 +112,7 @@ export async function togglePause(vm) {
     replaceAccount(result.data.account);
     return;
   }
-  store.rowBanner = { text: t("account.actionFailed", { alias: vm.alias, action: t(actionKey) }), retry: () => togglePause(vm) };
+  store.rowBanner = { alias: vm.alias, actionKey, retry: () => togglePause(vm) };
   actions.renderAccounts();
 }
 

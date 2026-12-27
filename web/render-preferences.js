@@ -76,9 +76,12 @@ function buildLanguageControl() {
           "aria-pressed": currentLocale === opt.key ? "true" : "false",
           dataset: { langOption: opt.key },
           onClick: () => {
-            clearQueryLocaleParam();
-            if (getLocale() !== opt.key) {
+            const hadQueryOverride = hasQueryLocaleOverride();
+            if (getLocale() !== opt.key || hadQueryOverride) {
               setLocale(opt.key, { persist: true });
+            }
+            if (hadQueryOverride) {
+              clearQueryLocaleParam();
             }
           },
         },

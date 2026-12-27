@@ -38,10 +38,16 @@ const tabFromHash = () => {
 
 function trackAuthBatch(responses) {
   const list = responses.filter(Boolean);
-  if (list.some((r) => r.status === 401 || r.status === 403)) {
-    store.authRequired = true;
-  } else if (list.length > 0 && list.every((r) => r.ok)) {
+  const has401 = list.some((r) => r.status === 401);
+  const has403 = list.some((r) => r.status === 403);
+  if (has401 || has403) {
+    if (has401) store.authRequired = true;
+    if (has403) store.accessForbidden = true;
+    return;
+  }
+  if (list.length > 0 && list.every((r) => r.ok)) {
     store.authRequired = false;
+    store.accessForbidden = false;
   }
 }
 
@@ -170,7 +176,8 @@ async function loadAnalyticsReport(range = store.analyticsRange) {
 
 function formatProbeError(res) {
   if (res.timedOut) return "응답 시간 초과";
-  if (res.status === 401 || res.status === 403) return `HTTP ${res.status} · 인증 필요`;
+  if (res.status === 401) return "HTTP 401 · 인증 필요";
+  if (res.status === 403) return "HTTP 403 · 접근 거부";
   return `HTTP ${res.status || "연결 실패"}`;
 }
 
@@ -302,12 +309,16 @@ async function checkPaseo() {
   renderClients();
   const res = await api.probeAcpRoute();
   trackAuthBatch([res]);
-  if (res.ok && res.data && res.data.ok === true && typeof res.data.policy === "string") {
-    store.paseo = { state: res.data.registered === false ? "needs_setup" : "ready" };
-  } else if (res.ok && res.data && res.data.registered === false) {
-    store.paseo = { state: "needs_setup" };
-  } else if (res.ok && res.data && res.data.ok === false) {
-    store.paseo = { state: "needs_setup" };
+  if (res.status === 401) {
+    store.paseo = { state: "auth_required" };
+  } else if (res.status === 403) {
+    store.paseo = { state: "forbidden" };
+  } else if (res.ok && res.data?.ok === true) {
+    store.paseo = { state: "ready" };
+  } else if (res.ok && res.data?.ok === false && res.data?.reason === "no_accounts") {
+    store.paseo = { state: "no_accounts" };
+  } else if (res.ok && res.data?.ok === false) {
+    store.paseo = { state: "busy", reason: typeof res.data?.reason === "string" ? res.data.reason : "" };
   } else {
     store.paseo = { state: "error" };
   }

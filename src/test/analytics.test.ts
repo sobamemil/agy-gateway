@@ -192,11 +192,12 @@ test("B5 account successRatePct excludes cancelled logs", () => {
   assert.equal(report.byAccount[0]?.successRatePct, 0);
 });
 
-test("B6 redacts email-shaped and secret-shaped aliases and ACP model strings", () => {
+test("B6 redacts email-shaped and secret-shaped aliases, short Bearer tokens, unknown historical IDs, and ACP model strings", () => {
   const nowMs = Date.parse("2026-12-27T12:30:00.000Z");
   const accounts = [
     makeAccount("acc-email", "user@example.com", 10),
     makeAccount("acc-secret", "api_key=sk-1234567890abcdef", 20),
+    makeAccount("acc-bearer", "Bearer abc123", 30),
   ];
   const logs = [
     makeLog({
@@ -207,15 +208,79 @@ test("B6 redacts email-shaped and secret-shaped aliases and ACP model strings", 
       accountId: "old-id",
       accountAlias: "owner@company.org",
     }),
+    makeLog({
+      id: 302,
+      timestamp: "2026-12-27T12:20:00.000Z",
+      interface: "acp",
+      model: "gemini-4-neon",
+      accountId: "leaked@example.com",
+      accountAlias: null,
+    }),
   ];
   const report = computeAnalyticsReport(logs, accounts, "24h", nowMs);
   const serialized = JSON.stringify(report);
   assert.equal(serialized.includes("user@example.com"), false);
   assert.equal(serialized.includes("owner@company.org"), false);
+  assert.equal(serialized.includes("leaked@example.com"), false);
+  assert.equal(serialized.includes("abc123"), false);
   assert.equal(serialized.includes("sk-1234567890abcdef"), false);
   assert.equal(serialized.includes("ya29.supersecretvalue123456"), false);
   assert.equal(serialized.includes("[redacted-email]"), true);
+  assert.equal(serialized.includes("Bearer [redacted]"), true);
   assert.equal(serialized.includes("[REDACTED]"), true);
+});
+
+test("R2-1 rolling 24h bucket label preserves exact HH:MM minutes", () => {
+  const nowMs = Date.parse("2026-12-27T12:30:00.000Z");
+  const accounts = [makeAccount("acc-1", "primary", 10)];
+  const log = makeLog({
+    id: 350,
+    timestamp: "2026-12-27T12:15:00.000Z",
+    accountId: "acc-1",
+    accountAlias: "primary",
+  });
+  const report = computeAnalyticsReport([log], accounts, "24h", nowMs);
+  const lastBucket = report.timeseries[report.timeseries.length - 1];
+  assert.equal(lastBucket?.label, "11:30");
+  assert.equal(lastBucket?.requests, 1);
+});
+
+test("R2-2 distinct 85-char model names sharing 80-char prefix stay separate", () => {
+  const nowMs = Date.parse("2026-12-27T12:30:00.000Z");
+  const accounts = [makeAccount("acc-1", "primary", 10)];
+  const prefix = `m-${"a".repeat(78)}`;
+  assert.equal(prefix.length, 80);
+  const modelA = `${prefix}-one!`;
+  const modelB = `${prefix}-two!`;
+  const report = computeAnalyticsReport(
+    [
+      makeLog({ id: 360, timestamp: "2026-12-27T12:10:00.000Z", model: modelA }),
+      makeLog({ id: 361, timestamp: "2026-12-27T12:11:00.000Z", model: modelB }),
+    ],
+    accounts,
+    "24h",
+    nowMs,
+  );
+  assert.equal(report.byModel.length, 2);
+  assert.deepEqual(new Set(report.byModel.map((r) => r.model)), new Set([modelA, modelB]));
+});
+
+test("R2-3 sharePct uses BigInt total so two MAX_SAFE_INTEGER models yield 50% each", () => {
+  const nowMs = Date.parse("2026-12-27T12:30:00.000Z");
+  const accounts = [makeAccount("acc-1", "primary", 10)];
+  const report = computeAnalyticsReport(
+    [
+      makeLog({ id: 370, timestamp: "2026-12-27T12:10:00.000Z", model: "gemini-4-neon", promptTokens: Number.MAX_SAFE_INTEGER, completionTokens: 0, totalTokens: Number.MAX_SAFE_INTEGER }),
+      makeLog({ id: 371, timestamp: "2026-12-27T12:11:00.000Z", model: "claude-sonnet-5-5", bucket: "3p", promptTokens: Number.MAX_SAFE_INTEGER, completionTokens: 0, totalTokens: Number.MAX_SAFE_INTEGER }),
+    ],
+    accounts,
+    "24h",
+    nowMs,
+  );
+  assert.equal(report.byModel.length, 2);
+  assert.equal(report.byModel[0]?.sharePct, 50);
+  assert.equal(report.byModel[1]?.sharePct, 50);
+  assert.equal(report.byModel.reduce((s, r) => s + r.sharePct, 0) <= 100, true);
 });
 
 test("B7 account named (unassigned) does not collide with unassigned routing failures", () => {

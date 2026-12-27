@@ -1,39 +1,44 @@
-const DEFAULT_TIMEOUT_MS = 15_000;
 const PROBE_TIMEOUT_MS = 6_000;
 
 async function request(method, path, body, options = {}) {
-  const { timeoutMs = DEFAULT_TIMEOUT_MS, ...fetchOpts } = options;
+  const { timeoutMs = null, ...fetchOpts } = options;
   const init = { method, headers: { accept: "application/json", ...(fetchOpts.headers ?? {}) }, ...fetchOpts };
   if (body !== undefined) {
     init.headers["content-type"] = "application/json";
     init.body = JSON.stringify(body);
   }
-  const canAbort = typeof AbortController === "function" && Number.isFinite(timeoutMs) && timeoutMs > 0;
+  const canAbort = typeof AbortController === "function" && typeof timeoutMs === "number" && Number.isFinite(timeoutMs) && timeoutMs > 0;
   const controller = canAbort && !init.signal ? new AbortController() : null;
   let timer = null;
+  let timedOut = false;
   if (controller) {
     init.signal = controller.signal;
-    timer = setTimeout(() => controller.abort(), timeoutMs);
+    timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
   }
-  let response;
   try {
-    response = await fetch(path, init);
+    const response = await fetch(path, init);
+    let data = {};
+    try {
+      const parsed = await response.json();
+      data = typeof parsed === "object" && parsed !== null ? parsed : {};
+    } catch (parseErr) {
+      if (timedOut || (parseErr && typeof parseErr === "object" && parseErr.name === "AbortError")) {
+        return { ok: false, status: 0, timedOut: true, data: {} };
+      }
+      data = {};
+    }
+    return { ok: response.ok, status: response.status, timedOut: false, data };
   } catch (err) {
-    const aborted = err && typeof err === "object" && err.name === "AbortError";
+    const aborted = timedOut || (err && typeof err === "object" && err.name === "AbortError");
     return { ok: false, status: 0, timedOut: Boolean(aborted), data: {} };
   } finally {
     if (timer !== null) {
       clearTimeout(timer);
     }
   }
-  let data = {};
-  try {
-    const parsed = await response.json();
-    data = typeof parsed === "object" && parsed !== null ? parsed : {};
-  } catch {
-    data = {};
-  }
-  return { ok: response.ok, status: response.status, timedOut: false, data };
 }
 
 function accountPath(id, suffix = "") {

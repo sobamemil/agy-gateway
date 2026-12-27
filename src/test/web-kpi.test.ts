@@ -253,7 +253,13 @@ test("v0.3 formatters, savings KPI, log search filter, theme and drawer contract
   assert.doesNotMatch(logsJs, /CLIENT_PRICING\[model\]/u);
   const clientsJs = webSource("render-clients.js");
   assert.match(clientsJs, /Bearer 인증 필요 \(401\)/u);
+  assert.match(clientsJs, /접근 거부 \(403\)/u);
   assert.match(clientsJs, /인증 상태 확인 불가/u);
+  assert.match(clientsJs, /계정 필요/u);
+  assert.match(clientsJs, /대기 중/u);
+  const apiJs = webSource("api.js");
+  assert.match(apiJs, /const \{ timeoutMs = null/u);
+  assert.match(apiJs, /timeoutMs: PROBE_TIMEOUT_MS/u);
 });
 
 test("B11 theme module keeps in-memory state and meta synced when localStorage throws", async () => {

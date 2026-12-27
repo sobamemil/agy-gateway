@@ -53,11 +53,13 @@ export const BUCKET_FALLBACK_PRICING: ReadonlyMap<ResolvedBucket, ModelPricing> 
 const LIFECYCLE_STATUSES: ReadonlySet<string> = new Set(["acp_started", "acp_ended", "acp_exit"]);
 const CATALOG_BUCKETS: ReadonlyMap<string, ResolvedBucket> = new Map(MODEL_CATALOG.map((entry) => [entry.id, entry.bucket]));
 const EMAIL_PATTERN = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+const SHORT_BEARER_PATTERN = /\bBearer\s+\S+/gi;
 const HOUR_MS = 3_600_000;
 const DAY_MS = 86_400_000;
 const MAX_LATENCY_MS = DAY_MS;
 const MAX_USD_CAP = 1_000_000_000_000;
 const MAX_LABEL_LEN = 80;
+const MAX_MODEL_LABEL_LEN = 120;
 
 interface MutableBucket {
   readonly bucketStart: string; readonly label: string;
@@ -108,7 +110,9 @@ const avgOrNull = (sum: number, count: number): number | null => {
 };
 
 export function sanitizeLabel(raw: string, maxLen: number = MAX_LABEL_LEN): string {
-  const redacted = redactSecrets(raw).replace(EMAIL_PATTERN, "[redacted-email]");
+  const redacted = redactSecrets(raw)
+    .replace(SHORT_BEARER_PATTERN, "Bearer [redacted]")
+    .replace(EMAIL_PATTERN, "[redacted-email]");
   return truncateCodePoints(redacted, maxLen);
 }
 
@@ -165,7 +169,9 @@ export function rangeWindowConfig(
 
 function formatBucketLabel(bucketMs: number, range: AnalyticsRange): string {
   const date = new Date(bucketMs);
-  return range === "24h" ? `${pad2(date.getUTCHours())}:00` : `${pad2(date.getUTCMonth() + 1)}/${pad2(date.getUTCDate())}`;
+  return range === "24h"
+    ? `${pad2(date.getUTCHours())}:${pad2(date.getUTCMinutes())}`
+    : `${pad2(date.getUTCMonth() + 1)}/${pad2(date.getUTCDate())}`;
 }
 
 function computePercentile(sorted: readonly number[], pct: number): number | null {
@@ -207,7 +213,11 @@ function resolveAccountTarget(acc: Accumulator, log: RequestLog): { readonly key
     if (acc.configuredIds.has(id)) {
       return { key: `id:${id}`, accountId: id, alias: acc.accounts.get(`id:${id}`)?.alias ?? sanitizeLabel(hasAlias ? log.accountAlias!.trim() : id) };
     }
-    return { key: `hist:${id}`, accountId: id, alias: sanitizeLabel(hasAlias ? log.accountAlias!.trim() : id) };
+    return {
+      key: `hist:${id}`,
+      accountId: sanitizeLabel(id, MAX_MODEL_LABEL_LEN),
+      alias: sanitizeLabel(hasAlias ? log.accountAlias!.trim() : id),
+    };
   }
   if (hasAlias) {
     const rawAlias = log.accountAlias!.trim();
@@ -249,7 +259,7 @@ function recordLog(acc: Accumulator, log: RequestLog, stamp: number): void {
   point.estimatedSavedUsd = roundUsd(safeAdd(point.estimatedSavedUsd, cost.estimatedUsd, MAX_USD_CAP));
 
   const rawModel = log.model && log.model.trim().length > 0 ? log.model.trim() : "unknown";
-  const safeModel = sanitizeLabel(rawModel);
+  const safeModel = sanitizeLabel(rawModel, MAX_MODEL_LABEL_LEN);
   const m = acc.models.get(safeModel) ?? { model: safeModel, bucket: resolveBucket(rawModel, log.bucket), requests: 0, errors: 0, totalTokens: 0, cacheReadTokens: 0, latencySum: 0, latencyCount: 0, estimatedSavedUsd: 0 };
   m.requests = safeAdd(m.requests, 1);
   if (isError) m.errors = safeAdd(m.errors, 1);
@@ -272,14 +282,24 @@ function recordLog(acc: Accumulator, log: RequestLog, stamp: number): void {
   acc.accounts.set(target.key, a);
 }
 
-function finalizeModels(map: Map<string, MutableModel>, totalTokens: number, totalRequests: number): AnalyticsModelRow[] {
-  return [...map.values()]
-    .map((m) => ({
-      model: m.model, bucket: m.bucket, requests: m.requests, errors: m.errors,
-      totalTokens: m.totalTokens, cacheReadTokens: m.cacheReadTokens,
-      avgLatencyMs: avgOrNull(m.latencySum, m.latencyCount), estimatedSavedUsd: roundUsd(m.estimatedSavedUsd),
-      sharePct: roundPct(totalTokens > 0 ? (m.totalTokens / totalTokens) * 100 : totalRequests > 0 ? (m.requests / totalRequests) * 100 : 0),
-    }))
+function finalizeModels(map: Map<string, MutableModel>): AnalyticsModelRow[] {
+  const entries = [...map.values()];
+  const totalTokensBig = entries.reduce((sum, m) => sum + BigInt(m.totalTokens), 0n);
+  const totalRequestsBig = entries.reduce((sum, m) => sum + BigInt(m.requests), 0n);
+  return entries
+    .map((m) => {
+      const sharePct = totalTokensBig > 0n
+        ? Number((BigInt(m.totalTokens) * 1000n) / totalTokensBig) / 10
+        : totalRequestsBig > 0n
+          ? Number((BigInt(m.requests) * 1000n) / totalRequestsBig) / 10
+          : 0;
+      return {
+        model: m.model, bucket: m.bucket, requests: m.requests, errors: m.errors,
+        totalTokens: m.totalTokens, cacheReadTokens: m.cacheReadTokens,
+        avgLatencyMs: avgOrNull(m.latencySum, m.latencyCount), estimatedSavedUsd: roundUsd(m.estimatedSavedUsd),
+        sharePct: roundPct(sharePct),
+      };
+    })
     .sort((a, b) => b.totalTokens - a.totalTokens || b.requests - a.requests || a.model.localeCompare(b.model));
 }
 
@@ -325,7 +345,7 @@ export function computeAnalyticsReport(
       p50LatencyMs: computePercentile(acc.latencies, 50), p95LatencyMs: computePercentile(acc.latencies, 95),
     },
     timeseries: acc.buckets,
-    byModel: finalizeModels(acc.models, acc.totalTokens, acc.totalRequests),
+    byModel: finalizeModels(acc.models),
     byAccount: finalizeAccounts(acc.accounts),
   };
 }

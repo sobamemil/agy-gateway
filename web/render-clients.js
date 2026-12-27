@@ -88,6 +88,9 @@ function resolveAuthPill() {
   if (store.authRequired === true) {
     return pill("warn", "Bearer 인증 필요 (401)");
   }
+  if (store.accessForbidden === true) {
+    return pill("danger", "접근 거부 (403)");
+  }
   if (store.overview?.authEnabled === true) {
     return pill("ok", "Bearer 인증 활성화");
   }
@@ -175,13 +178,31 @@ function buildOpenCodeCard(baseUrl) {
 }
 
 const PASEO_VIEW = {
-  ready: { pill: "ok", label: "연결됨", text: "Paseo ACP에서 antigravity-pool을 사용할 수 있습니다.", action: null },
+  ready: { pill: "ok", label: "연결됨", text: "게이트웨이 ACP 라우터가 정상 응답하며 antigravity-pool에서 바로 사용할 수 있습니다.", action: null },
   loading: { pill: "wait", label: "확인 중", text: "Paseo ACP 상태를 확인하는 중입니다.", action: null },
-  needs_setup: {
+  no_accounts: {
     pill: "warn",
-    label: "설정 필요",
-    text: "Paseo에 antigravity-pool ACP 에이전트가 아직 등록되지 않았습니다. Paseo의 에이전트 설정에서 추가한 뒤 다시 확인하세요.",
+    label: "계정 필요",
+    text: "게이트웨이 ACP 라우터는 정상이나 등록된 계정이 없습니다. 대시보드에서 계정을 추가하세요.",
     action: "상태 다시 확인",
+  },
+  busy: {
+    pill: "warn",
+    label: "대기 중",
+    text: "게이트웨이 ACP 라우터는 정상이나 현재 즉시 사용 가능한 계정이 없습니다. 계정 잔여량이나 쿨다운 상태를 확인하세요.",
+    action: "상태 다시 확인",
+  },
+  auth_required: {
+    pill: "warn",
+    label: "인증 필요",
+    text: "게이트웨이 Bearer 인증(401)이 필요합니다. 토큰 설정 후 다시 확인하세요.",
+    action: "다시 확인",
+  },
+  forbidden: {
+    pill: "danger",
+    label: "접근 거부",
+    text: "게이트웨이 접근이 거부되었습니다(403). Host 또는 Origin 설정을 확인하세요.",
+    action: "다시 확인",
   },
   error: {
     pill: "danger",

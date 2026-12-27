@@ -234,7 +234,7 @@ function recordLog(acc: Accumulator, log: RequestLog, stamp: number): void {
   const total = rawTotal > 0 ? rawTotal : safeAdd(prompt, completion);
   const cacheRead = Math.min(clampTokenCount(log.cacheReadTokens), prompt);
   const isSuccess = log.status === "success";
-  const isError = log.status === "error";
+  const isError = log.status === "error" || log.status === "rate_limited";
   const latency = clampLatencyMs(log.latencyMs);
 
   acc.totalRequests = safeAdd(acc.totalRequests, 1);

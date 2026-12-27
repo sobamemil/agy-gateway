@@ -1,5 +1,5 @@
 export const APP_NAME = "agy-gateway";
-export const APP_VERSION = "0.4.0";
+export const APP_VERSION = "0.5.0";
 export const DEFAULT_PORT = 2466;
 export const LOOPBACK_HOST = "127.0.0.1";
 export const DEFAULT_RESERVE_PCT = 10;
@@ -115,6 +115,7 @@ export type RequestLogStatus =
   | "success"
   | "error"
   | "cancelled"
+  | "rate_limited"
   | "acp_started"
   | "acp_ended"
   | "acp_exit";

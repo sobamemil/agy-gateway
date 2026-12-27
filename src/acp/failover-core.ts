@@ -1,0 +1,216 @@
+import { classifyAgyError, failoverEligibleForKind } from "../core/quota.js";
+import { redactSecrets } from "../core/redact.js";
+import type { AgyErrorClassification } from "../core/types.js";
+
+export type Frame = Readonly<Record<string, unknown>>;
+export interface SessionState {
+  readonly virtualSessionId?: string;
+  readonly activeChildSessionId?: string;
+  readonly initializeParams?: Frame;
+  readonly sessionNewParams?: Frame;
+  readonly currentModel?: string;
+  readonly currentThoughtLevel?: string;
+  readonly currentMode?: string;
+}
+
+export function record(value: unknown): Frame {
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? value as Frame : {};
+}
+
+function stringValue(value: unknown): string | undefined {
+  return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
+function rewrite(frame: Frame, from?: string, to?: string): Frame {
+  if (!from || !to || from === to) {
+    return frame;
+  }
+  return ["params", "result"].reduce((current, key) => {
+    const fields = record(current[key]);
+    return fields.sessionId === from ? { ...current, [key]: { ...fields, sessionId: to } } : current;
+  }, frame);
+}
+
+export function rewriteClientMessageSessionId(frame: Frame, state: SessionState): Frame {
+  return rewrite(frame, state.virtualSessionId, state.activeChildSessionId);
+}
+
+export function rewriteAgentMessageSessionId(frame: Frame, state: SessionState): Frame {
+  return rewrite(frame, state.activeChildSessionId, state.virtualSessionId);
+}
+
+function option(state: SessionState, id: unknown, value: unknown): SessionState {
+  if (typeof value !== "string" || !value) {
+    return state;
+  }
+  switch (id) {
+    case "model": { return { ...state, currentModel: value }; }
+    case "thought_level": { return { ...state, currentThoughtLevel: value }; }
+    case "mode": { return { ...state, currentMode: value }; }
+    default: { return state; }
+  }
+}
+
+function applyOptions(state: SessionState, source: Frame): SessionState {
+  const options: unknown[] = Array.isArray(source.configOptions) ? source.configOptions : [];
+  return options.reduce<SessionState>((current, entry) => {
+    const item = record(entry);
+    return option(current, item.id ?? item.category, item.currentValue);
+  }, state);
+}
+
+/** Apply acknowledged client requests or agent updates. Bootstrap never replaces client preferences. */
+export function trackSession(state: SessionState, request: Frame, result: Frame = {}): SessionState {
+  const params = record(request.params);
+  switch (request.method) {
+    case "initialize": { return { ...state, initializeParams: params }; }
+    case "session/load":
+    case "session/new": {
+      const loaded = request.method === "session/load" ? stringValue(params.sessionId) : undefined;
+      const virtualSessionId = loaded ?? stringValue(result.sessionId);
+      const previous = loaded && loaded === state.virtualSessionId ? state : {};
+      const { cwd, mcpServers, _meta } = params;
+      return applyOptions({
+        ...previous, initializeParams: state.initializeParams,
+        sessionNewParams: { cwd, mcpServers, ...(_meta === undefined ? {} : { _meta }) },
+        virtualSessionId,
+        activeChildSessionId: stringValue(result.sessionId) ?? previous.activeChildSessionId ?? loaded,
+        currentModel: stringValue(record(result.models).currentModelId) ?? previous.currentModel,
+        currentMode: stringValue(record(result.modes).currentModeId) ?? previous.currentMode,
+      }, result);
+    }
+    case "session/set_config_option": {
+      return applyOptions(option(state, params.configId, params.value), result);
+    }
+    case "session/set_model": { return option(state, "model", params.modelId); }
+    case "session/set_mode": { return option(state, "mode", params.modeId); }
+    case "session/update": {
+      const update = record(params.update);
+      if (update.sessionUpdate === "config_option_update") {
+        return applyOptions(state, update);
+      }
+      return update.sessionUpdate === "current_mode_update" ? option(state, "mode", update.currentModeId) : state;
+    }
+    default: { return state; }
+  }
+}
+
+export const MAX_HANDOFF_CHARS = 12_000;
+const USER_LIMIT = 2_000;
+const ASSISTANT_LIMIT = 2_500;
+const TOOL_LIMIT = 12;
+
+export interface Turn {
+  readonly userText: string;
+  readonly assistantText: string;
+  readonly toolNames: readonly string[];
+  readonly interrupted?: boolean;
+}
+
+function compact(text: string, limit: number): string {
+  const safe = redactSecrets(text);
+  if (safe.length <= limit) {
+    return safe;
+  }
+  let clipped = "";
+  for (const character of safe) {
+    if (clipped.length + character.length > limit) {
+      break;
+    }
+    clipped += character;
+  }
+  return clipped;
+}
+
+export function renderHandoff(turns: readonly Turn[]): string {
+  return turns.map(turn => [
+    "User: " + turn.userText,
+    "Assistant: " + turn.assistantText,
+    turn.toolNames.length ? "Tools: " + turn.toolNames.join(", ") : "",
+    turn.interrupted ? "Previous turn stopped mid-way. Check prior work before repeating tool calls." : "",
+  ].filter(Boolean).join("\n")).join("\n\n");
+}
+
+export function appendTurn(turns: readonly Turn[], turn: Turn): readonly Turn[] {
+  const next = {
+    userText: compact(turn.userText, USER_LIMIT),
+    assistantText: compact(turn.assistantText, ASSISTANT_LIMIT),
+    toolNames: [...new Set(turn.toolNames)].slice(0, TOOL_LIMIT).map(name => compact(name, 64)),
+    interrupted: turn.interrupted,
+  };
+  const result = [...turns, next];
+  while (renderHandoff(result).length > MAX_HANDOFF_CHARS) {
+    result.shift();
+  }
+  return result;
+}
+
+export function injectHandoffContext(params: Frame, handoff: string): Frame {
+  const blocks: unknown[] = Array.isArray(params.prompt) ? [...params.prompt] : [];
+  const index = blocks.findIndex(block => record(block).type === "text");
+  const prefix = "[Session Handoff]\n" + compact(handoff, MAX_HANDOFF_CHARS) + "\n[/Session Handoff]\n\n";
+  if (index < 0) {
+    blocks.unshift({ type: "text", text: prefix });
+  } else {
+    const block = record(blocks[index]);
+    blocks[index] = { ...block, text: prefix + (stringValue(block.text) ?? "") };
+  }
+  return { ...params, prompt: blocks };
+}
+
+export function turnEffects(frame: Frame) {
+  const kind = record(record(frame.params).update).sessionUpdate;
+  const tool = kind === "tool_call" || kind === "tool_call_update";
+  return {
+    sawToolCall: tool || frame.method === "session/request_permission" ||
+      frame.method === "fs/write_text_file" || frame.method === "terminal/create",
+    emittedOutputToClient: tool || kind === "agent_message_chunk" || kind === "agent_thought_chunk",
+  };
+}
+
+const EXECUTOR = /(?:^|\n)\s*(?:⚠️?\s*)?agent executor error\s*:/iu;
+const QUOTA_ERROR = /^(?:quota[ _-]?(?:exhausted|exceeded|reached)|resource[ _-]?exhausted|too many requests|you(?:'ve| have)? hit your .*limit)\b/iu;
+const LIMIT_ERROR = /^(?:rate[ _-]?limit(?:ed)?|usage limit)(?:[ _-]+(?:exceeded|reached|exhausted|error|hit)\b|\s*[:.!]|\s*$)/iu;
+const STATUS_ERROR = /^429(?:\s*[:.!,]|\s*$|\s+(?:quota|rate|too many|resource|usage|error\b))/iu;
+
+function isDiagnostic(text: string): boolean {
+  const message = text.trimStart().replace(/^⚠️?\s*/u, "").replace(/^(?:error|http)[: ]+/iu, "");
+  return EXECUTOR.test(text) || QUOTA_ERROR.test(message) || LIMIT_ERROR.test(message) || STATUS_ERROR.test(message);
+}
+
+export function possibleDiagnostic(text: string): boolean {
+  const prefix = text.trimStart().replace(/^⚠️?\s*/u, "").toLowerCase();
+  return isDiagnostic(text) || ["agent executor error:", "quota exhausted", "429", "rate limit"]
+    .some(start => start.startsWith(prefix));
+}
+
+export function classifyAcpTurnFailure(input: {
+  readonly error?: unknown;
+  readonly endTurnText?: string;
+  readonly stderr?: string;
+  readonly exitCode?: number;
+}): AgyErrorClassification | undefined {
+  if (input.error !== undefined) {
+    const error = record(input.error);
+    const message = [error.code, error.message ?? stringValue(input.error), JSON.stringify(error.data)].join(" ");
+    return classifyAgyError(message.trim());
+  }
+  if (input.stderr !== undefined) {
+    return classifyAgyError(input.stderr, input.exitCode);
+  }
+  const text = input.endTurnText ?? "";
+  return isDiagnostic(text) ? classifyAgyError(text) : undefined;
+}
+
+export function decideFailoverAction(input: {
+  readonly classification: AgyErrorClassification;
+  readonly sawToolCall: boolean;
+  readonly emittedOutputToClient: boolean;
+  readonly hopCount: number;
+  readonly maxHops: number;
+}): "none" | "retry_turn" | "swap_for_next_turn" {
+  if (!failoverEligibleForKind(input.classification.kind) || input.hopCount >= input.maxHops) {
+    return "none";
+  }
+  return input.sawToolCall || input.emittedOutputToClient ? "swap_for_next_turn" : "retry_turn";
+}

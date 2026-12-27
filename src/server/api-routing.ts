@@ -1,9 +1,10 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { validateModelName } from "../core/openai-format.js";
 import { resolveRoutingBucket } from "../core/quota.js";
-import { hasProxyAuth, maskProxyUrl } from "../core/redact.js";
+import { hasProxyAuth, maskProxyUrl, redactAndTrim } from "../core/redact.js";
 import { selectAccount } from "../core/router.js";
 import type { Account, AttemptError, RoutingBucket } from "../core/types.js";
+import { applyAttemptFailure } from "./chat-outcomes.js";
 import { isLoopbackHost } from "./bind.js";
 import type { GatewayContext } from "./context.js";
 import {
@@ -77,6 +78,7 @@ function parseSessionId(raw: unknown): string | null | "invalid" {
 }
 
 interface ParsedSelectRequest {
+  readonly excludeAccountIds: ReadonlySet<string>;
   readonly rawBucket: string;
   readonly rawModel: string | null;
   readonly interfaceName: string;
@@ -101,6 +103,12 @@ async function parseSelectRequest(
     }
     body = parsed.value;
   }
+  const excluded = body.excludeAccountIds === undefined ? [] : body.excludeAccountIds;
+  if (!Array.isArray(excluded) || excluded.length > 20 ||
+      !excluded.every((id: unknown) => typeof id === "string" && id.trim().length > 0 && id.length <= 128)) {
+    return { ok: false, status: 400, error: "Expected up to 20 nonempty account IDs.", code: "invalid_exclusions" };
+  }
+  const excludeAccountIds = new Set(excluded.map((id: string) => id.trim()));
   const bodyBucket = typeof body.bucket === "string" ? body.bucket : null;
   const rawBucket = bodyBucket ?? url.searchParams.get("bucket") ?? "auto";
   if (!isRoutingBucket(rawBucket)) {
@@ -135,7 +143,7 @@ async function parseSelectRequest(
       ? parseOptionalPid(body.pid ?? url.searchParams.get("pid"))
       : null;
   const reserve = reserveFlag || (req.method === "POST" && sessionId !== null);
-  return { ok: true, value: { rawBucket, rawModel: model, interfaceName, reserve, sessionId, pid } };
+  return { ok: true, value: { rawBucket, rawModel: model, interfaceName, reserve, sessionId, pid, excludeAccountIds } };
 }
 
 /**
@@ -158,7 +166,7 @@ export async function handleRouterSelect(
     sendError(res, parsed.status, parsed.error, parsed.code);
     return;
   }
-  const { rawBucket, rawModel, interfaceName, reserve, sessionId, pid } = parsed.value;
+  const { rawBucket, rawModel, interfaceName, reserve, sessionId, pid, excludeAccountIds } = parsed.value;
   const resolvedBucket = resolveRoutingBucket(rawBucket as RoutingBucket, rawModel);
   const settings = ctx.store.getSettings();
   // Select and reserve synchronously with no await so ACP and /v1 strictly share capacity limits.
@@ -171,7 +179,7 @@ export async function handleRouterSelect(
     reservePct: settings.reservePct,
     maxConcurrentPerAccount: settings.maxConcurrentPerAccount,
     nowMs,
-    excludeAccountIds: new Set<string>(),
+    excludeAccountIds,
     preferEarlierReset: settings.preferEarlierReset,
   });
   if (selection.ok) {
@@ -315,7 +323,53 @@ function handleAcpEnd(ctx: GatewayContext, body: Record<string, unknown>, res: S
   sendJson(res, 202, { ok: true });
 }
 
-/** POST /api/events/acp — best-effort lifecycle telemetry and ACP concurrency accounting. */
+function handleAccountError(ctx: GatewayContext, body: Record<string, unknown>, res: ServerResponse): void {
+  const sessionId = stringField(body, "sessionId");
+  const accountId = stringField(body, "accountId");
+  const kind = body.errorKind;
+  const attempts = body.failoverAttempts === undefined ? 0 : body.failoverAttempts;
+  if (!sessionId || !SESSION_ID_PATTERN.test(sessionId) || !accountId ||
+      typeof body.bucket !== "string" || !isRoutingBucket(body.bucket) ||
+      (kind !== "authentication" && kind !== "rate_limit" && kind !== "transient" &&
+       kind !== "tos_violation" && kind !== "validation_required" && kind !== "unknown") ||
+      (body.error !== undefined && typeof body.error !== "string") ||
+      (body.model !== undefined && (typeof body.model !== "string" || !validateModelName(body.model).ok)) ||
+      (body.releaseSession !== undefined && typeof body.releaseSession !== "boolean") ||
+      typeof attempts !== "number" || !Number.isSafeInteger(attempts) || attempts < 0) {
+    sendError(res, 400, "Invalid ACP account failure.", "invalid_event");
+    return;
+  }
+  const now = ctx.clock();
+  const key = `acp:${sessionId}`;
+  const owner = ctx.tracker.accountIdOf(key, now);
+  if (owner !== null && owner !== accountId) {
+    sendError(res, 409, "ACP session id is already bound to a different account.", "session_conflict");
+    return;
+  }
+  if (body.releaseSession !== false) {
+    ctx.tracker.end(key, accountId);
+    if (!ctx.tracker.complete(key, now, accountId)) {
+      sendJson(res, 202, { ok: true });
+      return;
+    }
+  }
+  const account = ctx.store.getAccount(accountId);
+  const error = redactAndTrim(body.error ?? kind, 400);
+  if (account && kind !== "transient" && kind !== "unknown") {
+    const stateKind = kind === "validation_required" ? "tos_violation" : kind;
+    applyAttemptFailure(ctx, account, stateKind, error, ctx.store.getSettings(), now);
+    if (kind === "rate_limit") {
+      void ctx.refresher.refreshAccount(accountId).catch(() => undefined);
+    }
+  }
+  ctx.store.addRequestLog({
+    ...acpLogBase(ctx, body, account), status: kind === "rate_limit" ? "rate_limited" : "error",
+    error, failoverAttempts: attempts,
+  });
+  sendJson(res, 202, { ok: true });
+}
+
+/** ACP lifecycle telemetry and concurrency accounting. */
 export async function handleAcpEvent(
   ctx: GatewayContext,
   req: IncomingMessage,
@@ -337,6 +391,10 @@ export async function handleAcpEvent(
   const event = stringField(parsed.value, "event");
   if (event === null) {
     sendError(res, 400, "event is required.", "invalid_event");
+    return;
+  }
+  if (event === "account_error") {
+    handleAccountError(ctx, parsed.value, res);
     return;
   }
   if (ACP_START_EVENTS.has(event)) {

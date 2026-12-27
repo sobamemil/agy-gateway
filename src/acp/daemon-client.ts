@@ -1,6 +1,6 @@
 import { maskProxyUrl, redactedErrorMessage } from "../core/redact.js";
 import { validateProxyUrl } from "../core/settings.js";
-import { DEFAULT_PORT, type RoutingBucket } from "../core/types.js";
+import { DEFAULT_PORT, type AgyErrorKind, type RoutingBucket } from "../core/types.js";
 import { isLoopbackHost } from "../server/bind.js";
 import { acpSelectionFromPayload, type AcpSelection } from "./selection.js";
 
@@ -9,11 +9,16 @@ const EVENT_TIMEOUT_MS = 1500;
 const DEFAULT_GATEWAY_PORT = String(DEFAULT_PORT);
 
 export interface AcpEventArgs {
-  readonly event: "session_start" | "session_end" | "session_release" | "exit_status";
+  readonly event: "session_start" | "session_end" | "session_release" | "exit_status" | "account_error";
+  readonly errorKind?: AgyErrorKind;
+  readonly error?: string;
+  readonly model?: string;
+  readonly failoverAttempts?: number;
+  readonly releaseSession?: boolean;
   readonly sessionId: string;
   readonly accountId: string;
   readonly bucket: RoutingBucket;
-  readonly exitCode: number | null;
+  readonly exitCode?: number | null;
   readonly durationMs?: number;
   readonly pid?: number;
 }
@@ -69,7 +74,7 @@ export function validateGatewayUrl(rawBaseUrl: string, authToken: string | null)
   if (authToken !== null && !loopback && parsed.protocol !== "https:") {
     return {
       ok: false,
-      error: "Refusing to send AGY_GATEWAY_AUTH_TOKEN over plaintext HTTP to a non-loopback host; use HTTPS.",
+      error: "Refusing to send AGY_GATEWAY_AUTH_TOKEN over plaintext HTTP to a non-loopback host. Use HTTPS.",
     };
   }
   return { ok: true, baseUrl: rawBaseUrl, loopback };
@@ -137,6 +142,8 @@ export async function resolveAcpSelection(
   bucket: RoutingBucket,
   sessionId: string,
   authToken: string | null,
+  excludeAccountIds?: readonly string[],
+  model?: string,
 ): Promise<AcpSelection> {
   try {
     const response = await fetch(`${target.baseUrl}/api/router/select`, {
@@ -145,7 +152,7 @@ export async function resolveAcpSelection(
         accept: "application/json",
         "content-type": "application/json",
       }),
-      body: JSON.stringify({ interface: "acp", bucket, sessionId, pid: process.pid, reserve: true }),
+      body: JSON.stringify({ interface: "acp", bucket, sessionId, pid: process.pid, reserve: true, excludeAccountIds, model }),
       redirect: "manual",
       signal: AbortSignal.timeout(SELECT_TIMEOUT_MS),
     });
@@ -158,26 +165,20 @@ export async function resolveAcpSelection(
   }
 }
 
-export async function postAcpEvent(baseUrl: string, event: AcpEventArgs, authToken: string | null): Promise<void> {
-  const body = {
-    event: event.event,
-    interface: "acp",
-    sessionId: event.sessionId,
-    accountId: event.accountId,
-    bucket: event.bucket,
-    exitCode: event.exitCode,
-    ...(event.durationMs === undefined ? {} : { durationMs: event.durationMs }),
-    ...(event.pid === undefined ? {} : { pid: event.pid }),
-  };
-  await fetch(`${baseUrl}/api/events/acp`, {
+export async function postAcpEvent(baseUrl: string, event: AcpEventArgs, authToken: string | null): Promise<boolean> {
+  const body = { ...event, interface: "acp" };
+  return fetch(`${baseUrl}/api/events/acp`, {
     method: "POST",
     headers: buildDaemonHeaders(authToken, { "content-type": "application/json" }),
     body: JSON.stringify(body),
     redirect: "manual",
     signal: AbortSignal.timeout(EVENT_TIMEOUT_MS),
   })
-    .then((response) => (isRedirectStatus(response.status) ? undefined : response.arrayBuffer().then(() => undefined)))
-    .catch(() => undefined);
+    .then(async response => {
+      await response.body?.cancel();
+      return response.ok;
+    })
+    .catch(() => false);
 }
 
 /**

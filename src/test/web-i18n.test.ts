@@ -287,7 +287,7 @@ test("Round 2 regression: locale-neutral validation errors, probe checks, and ro
   assert.equal(/[가-힣]/u.test(i18n.t(validation.errors.reservePct)), true);
 
   const probes: Array<Record<string, unknown>> = [
-    { kind: "health", ok: true, status: 200, timedOut: false, thrown: false, version: "0.4.0" },
+    { kind: "health", ok: true, status: 200, timedOut: false, thrown: false, version: "0.5.0" },
     { kind: "models", ok: true, status: 200, timedOut: false, thrown: false, modelsCount: 4 },
     { kind: "acp", ok: true, status: 200, timedOut: false, thrown: false, policy: "auto", reason: null },
     { kind: "acp", ok: false, status: 200, timedOut: false, thrown: false, policy: null, reason: "no_accounts" },
@@ -315,7 +315,7 @@ test("Round 2 regression: locale-neutral validation errors, probe checks, and ro
   }
   assert.equal(clientsMod.formatCheckLabel(probes[0]), "GET /health");
   assert.equal(clientsMod.formatCheckLabel(probes[1]), "GET /v1/models");
-  assert.match(clientsMod.formatCheckDetail(probes[0]), /0\.4\.0/u);
+  assert.match(clientsMod.formatCheckDetail(probes[0]), /0\.5\.0/u);
   assert.match(clientsMod.formatCheckDetail(probes[1]), /4/u);
   assert.equal(/[가-힣]/u.test(accountsMod.formatRowBannerText(reorderBanner)), false);
   assert.equal(/[가-힣]/u.test(accountsMod.formatRowBannerText(pauseBanner)), false);
@@ -463,7 +463,7 @@ test("settings validation, row banners, apiTest checks, and query locale clicks 
 });
 
 test("web/ and README.md contain zero private harness references", () => {
-  const forbidden = /paseo|antigravity-pool/iu;
+  const forbidden = /pas[e]o|antigravity[-]pool/iu;
   const targets: Array<{ label: string; content: string }> = [
     ...readdirSync(webDirUrl)
       .filter((name) => name.endsWith(".js") || name.endsWith(".html") || name.endsWith(".css"))

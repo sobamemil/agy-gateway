@@ -32,11 +32,11 @@ const TOKEN_SHAPE_PATTERNS: readonly RegExp[] = [
   /eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g,
 ];
 
-const URL_USERINFO_PATTERN = /([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)([^\s/?#]*@)/g;
+const URL_USERINFO_PATTERN = /(?<![a-zA-Z])([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)([^\s/?#]*@)/g;
 const URL_USERINFO_TEST_PATTERN = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^\s/?#]*@/u;
 
 const LABELLED_SECRET_PATTERN =
-  /((?:[A-Za-z0-9_.-]*)(?:access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|oauth[_-]?token|api[_-]?key|auth[_-]?token|password|passwd|secret|token)|\b(?:authorization[_-]?code|auth[_-]?code|verification[_-]?code|authorization|code))\b(\s*[:=]\s*)(?:(?:Bearer|Basic)\s+[^\s,;}\]&]+|"[^"]*"|'[^']*'|[^\s,;}\]&]+)/gi;
+  /((?<![A-Za-z0-9_.-])(?:[A-Za-z0-9_.-]*)(?:access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|oauth[_-]?token|api[_-]?key|auth[_-]?token|password|passwd|secret|token)|\b(?:authorization[_-]?code|auth[_-]?code|verification[_-]?code|authorization|code))\b(\s*[:=]\s*)(?:\[REDACTED\]|(?:Bearer|Basic)\s+[^\s,;}\]&]+|"[^"]*"|'[^']*'|[^\s,;}\]&]+)/gi;
 
 const BEARER_PATTERN = /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi;
 

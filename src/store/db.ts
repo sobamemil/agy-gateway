@@ -302,6 +302,14 @@ export class GatewayStore {
     return result.changes === 0 ? null : this.getAccount(id);
   }
 
+  recordAccountCooldown(id: string, cooldownUntil: string, message: string, nowIso: string): void {
+    this.updateAccount(id, { cooldownUntil, statusReason: message, lastError: message }, nowIso);
+  }
+
+  setAccountStatus(id: string, status: AccountStatus, message: string, nowIso: string): void {
+    this.updateAccount(id, { status, statusReason: message, lastError: message }, nowIso);
+  }
+
   /**
    * Persist a usage/login refresh atomically. Paused, disabled, and TOS-blocked rows keep
    * their status/status_reason/last_error while still receiving quota and last_refresh_at.
@@ -333,13 +341,8 @@ export class GatewayStore {
           WHERE id = ?`,
         )
         .run(
-          hasQuota,
-          quotaJson,
-          patch.lastRefreshAt,
-          nextStatus,
-          nextStatus,
-          nextStatus,
-          patch.statusReason,
+          hasQuota, quotaJson, patch.lastRefreshAt,
+          nextStatus, nextStatus, nextStatus, patch.statusReason,
           nextError,
           nowIso,
           id,
@@ -468,7 +471,7 @@ export class GatewayStore {
       .prepare(
         `SELECT
           COUNT(*) AS requests,
-          COALESCE(SUM(CASE WHEN status = 'error' THEN 1 ELSE 0 END), 0) AS failures,
+          COALESCE(SUM(CASE WHEN status IN ('error', 'rate_limited') THEN 1 ELSE 0 END), 0) AS failures,
           COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,
           COALESCE(SUM(completion_tokens), 0) AS completion_tokens,
           COALESCE(SUM(total_tokens), 0) AS total_tokens,

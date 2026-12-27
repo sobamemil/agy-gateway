@@ -143,3 +143,68 @@ test("ACP routing: empty gateway reports no_accounts clearly", async () => {
     await harness.close();
   }
 });
+
+test("ACP selection resolves the active model and validates bounded exclusions", async () => {
+  const harness = await harnessPromise;
+  const route = (excludeAccountIds: unknown, model = "gemini-4-neon") =>
+    harness.http("/api/router/select", { method: "POST", body: { bucket: "auto", model, excludeAccountIds } });
+  const selected = await route(["acc-alpha", "acc-alpha"]);
+  assert.equal((selected.body as SelectionOk).account.id, "acc-beta");
+  const third = await route(["acc-alpha"], "claude-opus-5-5");
+  assert.equal((third.body as { bucket: string }).bucket, "3p");
+  for (const invalid of [null, 1, [42], ["  "], ["a".repeat(129)], Array(21).fill("a")]) {
+    assert.equal((await route(invalid)).status, 400);
+  }
+});
+
+test("account_error checks the lease, masks secrets, applies cooldown once and releases capacity", async (t) => {
+  const harness = await createTestHarness();
+  t.after(() => harness.close());
+  const { store, refresher, cooldownStreaks } = harness.gateway.context;
+  const refresh = t.mock.method(refresher, "refreshAccount", async () => { throw new Error("offline"); });
+  const lease = { accountId: "acc-alpha", sessionId: "lease-1", bucket: "gemini" };
+  const failure = { ...lease, event: "account_error", errorKind: "rate_limit", error: "429 token=hidden",
+    model: "gemini-4-neon", failoverAttempts: 1 };
+  assert.equal(await postAcpEvent(harness, { ...lease, event: "session_start" }), 202);
+  assert.equal(await postAcpEvent(harness, { ...failure, accountId: "acc-beta" }), 409);
+  assert.equal(await postAcpEvent(harness, { ...failure, errorKind: "bogus" }), 400);
+  assert.equal(await alphaConcurrency(harness), 1);
+  assert.equal(await postAcpEvent(harness, failure), 202);
+  assert.equal(await postAcpEvent(harness, failure), 202);
+  assert.equal(await alphaConcurrency(harness), 0);
+  assert.equal(refresh.mock.callCount(), 1);
+  assert.equal(cooldownStreaks.get(lease.accountId), 1);
+  const account = store.getAccount(lease.accountId);
+  assert.ok(account?.cooldownUntil && Date.parse(account.cooldownUntil) > Date.now());
+  assert.doesNotMatch(account.lastError ?? "", /hidden/);
+  const { body } = await harness.http("/api/logs?interface=acp");
+  const logs = (body as { logs: Array<AcpLogEntry & { failoverAttempts: number; model: string; bucket: string }> }).logs;
+  assert.equal(logs.length, 1);
+  assert.equal(logs[0].status, "rate_limited");
+  assert.equal(logs[0].error, "429 token=[REDACTED]");
+  assert.equal(logs[0].failoverAttempts, 1);
+  assert.equal(logs[0].model, failure.model);
+  assert.equal(logs[0].bucket, failure.bucket);
+});
+
+test("ACP failures respect protected states and optional lease retention", async (t) => {
+  const harness = await createTestHarness();
+  t.after(() => harness.close());
+  const { store } = harness.gateway.context;
+  const lease = { accountId: "acc-alpha", sessionId: "retained", bucket: "auto" };
+  await postAcpEvent(harness, { event: "session_start", ...lease });
+  for (const [start, errorKind, end] of [
+    ["ok", "authentication", "needs_login"], ["ok", "tos_violation", "tos_error"],
+    ["ok", "validation_required", "tos_error"], ["ok", "transient", "ok"],
+    ["paused", "authentication", "paused"], ["disabled", "tos_violation", "disabled"],
+    ["tos_error", "authentication", "tos_error"],
+  ] as const) {
+    store.updateAccount(lease.accountId, { status: start });
+    const event = { ...lease, event: "account_error", errorKind, releaseSession: false };
+    assert.equal(await postAcpEvent(harness, event), 202);
+    assert.equal(store.getAccount(lease.accountId)?.status, end);
+    assert.equal(await alphaConcurrency(harness), 1);
+  }
+  await postAcpEvent(harness, { ...lease, event: "session_end" });
+  assert.equal(await alphaConcurrency(harness), 0);
+});

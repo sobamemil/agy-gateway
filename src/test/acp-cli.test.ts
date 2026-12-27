@@ -78,6 +78,7 @@ test("ACP CLI: module import guard, --version, --help, and invalid --bucket exit
   assert.equal(parsed.ok, true);
   if (parsed.ok) {
     assert.equal(parsed.value.version, true);
+    assert.equal(parsed.value.failover, true);
     assert.equal(parsed.value.bucket, "3p");
     assert.equal(parsed.value.legacyModels, false);
   }
@@ -85,21 +86,23 @@ test("ACP CLI: module import guard, --version, --help, and invalid --bucket exit
   assert.equal(legacyParsed.ok, true);
   if (legacyParsed.ok) {
     assert.equal(legacyParsed.value.legacyModels, true);
+    assert.equal(legacyParsed.value.failover, false);
     assert.equal(legacyParsed.value.bucket, "gemini");
     assert.deepEqual(legacyParsed.value.extraArgs, ["--sandbox"]);
   }
   assert.match(resolveDbPath({ AGY_GATEWAY_DB_PATH: "/tmp/custom.db" }), /custom\.db$/);
   const version = await runAcpCli(["--version"], baseEnv, "");
   assert.equal(version.code, 0);
-  assert.equal(version.stdout, "agy-gateway-acp 0.4.0\n");
+  assert.equal(version.stdout, "agy-gateway-acp 0.5.0\n");
   assert.equal(version.stderr, "");
   const shortVersion = await runAcpCli(["-v"], baseEnv, "");
   assert.equal(shortVersion.code, 0);
-  assert.equal(shortVersion.stdout, "agy-gateway-acp 0.4.0\n");
+  assert.equal(shortVersion.stdout, "agy-gateway-acp 0.5.0\n");
   const help = await runAcpCli(["--help"], baseEnv, "");
   assert.equal(help.code, 0);
   assert.match(help.stdout, /Usage: agy-gateway-acp/);
   assert.match(help.stdout, /--legacy-models/);
+  assert.match(help.stdout, /--no-failover/);
   assert.equal(help.stderr, "");
   const invalid = await runAcpCli(["--bucket", "nope"], baseEnv, "");
   assert.equal(invalid.code, 2);
@@ -277,6 +280,10 @@ test("ACP CLI: default mode strips result.models and --legacy-models preserves i
   assert.equal(Array.isArray(normalizedMsg.result.configOptions), true);
   assert.equal((normalizedMsg.result.configOptions as unknown[]).length, 2);
 
+  const noFailover = await runAcpCli(["--no-failover"], env, request);
+  assert.equal(noFailover.code, 0);
+  assert.equal(noFailover.stdout, normalized.stdout);
+
   const legacy = await runAcpCli(["--bucket", "gemini", "--legacy-models"], env, request);
   assert.equal(legacy.code, 0, legacy.stderr);
   const legacyMsg = JSON.parse(legacy.stdout.trim()) as {
@@ -287,7 +294,7 @@ test("ACP CLI: default mode strips result.models and --legacy-models preserves i
   assert.equal(Array.isArray(legacyMsg.result.models?.availableModels), true);
   assert.equal(legacyMsg.result.models?.availableModels?.length, 2);
 
-  assert.equal((await acpLogs(harness)).length, logsBefore + 2);
+  assert.equal((await acpLogs(harness)).length, logsBefore + 3);
   assert.equal(await activeRequestCount(harness), 0);
 });
 
@@ -311,7 +318,7 @@ test("ACP CLI: exits promptly on early child exit with open stdin and delivers s
     const exitCode = await new Promise<number | null>((resolve, reject) => {
       const timer = setTimeout(() => {
         child.kill("SIGKILL");
-        reject(new Error(`agy-gateway-acp hung with open stdin; stderr=${stderr}`));
+        reject(new Error(`agy-gateway-acp hung with open stdin, stderr=${stderr}`));
       }, 5000);
       child.once("close", (code: number | null) => {
         clearTimeout(timer);
@@ -364,7 +371,7 @@ test("ACP CLI: handles early parent stdout close (EPIPE) without crashing and de
     const exitCode = await new Promise<number | null>((resolve, reject) => {
       const timer = setTimeout(() => {
         child.kill("SIGKILL");
-        reject(new Error(`agy-gateway-acp hung after stdout destroy; stderr=${stderr}`));
+        reject(new Error(`agy-gateway-acp hung after stdout destroy, stderr=${stderr}`));
       }, 5000);
       child.once("close", (code: number | null) => {
         clearTimeout(timer);

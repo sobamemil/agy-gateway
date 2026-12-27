@@ -167,26 +167,26 @@ export function applyAttemptFailure(
   settings: Settings,
   nowMs: number,
 ): void {
+  const status = ctx.store.getAccount(account.id)?.status;
+  if (!status || status === "paused" || status === "disabled" || status === "tos_error") {
+    return;
+  }
   const nowIso = new Date(nowMs).toISOString();
   switch (kind) {
     case "rate_limit": {
       const streak = (ctx.cooldownStreaks.get(account.id) ?? 0) + 1;
       ctx.cooldownStreaks.set(account.id, streak);
       const cooldownMs = computeCooldownMs(streak, settings.defaultCooldownMin);
-      ctx.store.updateAccount(
-        account.id,
-        { cooldownUntil: new Date(nowMs + cooldownMs).toISOString(), statusReason: message, lastError: message },
-        nowIso,
-      );
+      ctx.store.recordAccountCooldown(account.id, new Date(nowMs + cooldownMs).toISOString(), message, nowIso);
       return;
     }
     case "authentication":
     case "validation_required": {
-      ctx.store.updateAccount(account.id, { status: "needs_login", statusReason: message, lastError: message }, nowIso);
+      ctx.store.setAccountStatus(account.id, "needs_login", message, nowIso);
       return;
     }
     case "tos_violation": {
-      ctx.store.updateAccount(account.id, { status: "tos_error", statusReason: message, lastError: message }, nowIso);
+      ctx.store.setAccountStatus(account.id, "tos_error", message, nowIso);
       return;
     }
     case "transient":

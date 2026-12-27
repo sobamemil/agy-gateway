@@ -30,7 +30,7 @@ function isValidRequestId(value: unknown): value is string | number {
   return typeof value === "string" || (typeof value === "number" && Number.isFinite(value));
 }
 
-function parseJsonRecord(line: string): Record<string, unknown> | undefined {
+export function parseJsonRecord(line: string): Record<string, unknown> | undefined {
   if (!line.includes("{")) {
     return undefined;
   }

@@ -11,7 +11,7 @@ Auto Quota Routing • Multi-Turn Sticky Cache • OpenAI `/v1` & ACP • Dual-T
 ![Node >=24.0.0](https://img.shields.io/badge/Node-%3E%3D24.0.0-339933?style=flat-square&logo=node.js&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6?style=flat-square&logo=typescript&logoColor=white)
 ![Zero Runtime Deps](https://img.shields.io/badge/runtime%20deps-0-111827?style=flat-square)
-![Version 0.4.0](https://img.shields.io/badge/version-0.4.0-2563EB?style=flat-square)
+![Version 0.5.0](https://img.shields.io/badge/version-0.5.0-2563EB?style=flat-square)
 ![MIT License](https://img.shields.io/badge/license-MIT-6B7280?style=flat-square)
 
 </div>
@@ -183,6 +183,7 @@ print(res.choices[0].message.content)
 agy-gateway-acp --bucket auto
 agy-gateway-acp --bucket gemini
 agy-gateway-acp --bucket 3p --verbose
+agy-gateway-acp --no-failover
 agy-gateway-acp --legacy-models
 agy-gateway-acp --help
 agy-gateway-acp --version
@@ -190,7 +191,15 @@ agy-gateway-acp --version
 
 `--bucket` defaults to `auto`. The wrapper reserves an account from the daemon, checks local SQLite for an optional proxy URL, strips inherited gateway and secret variables, and launches `agy --no-server acp` with that account's isolated `HOME` and XDG directories. It fails closed on daemon errors, redirects, timeouts, or unconfirmed reservations.
 
-By default, `agy-gateway-acp` omits deprecated `result.models` on `session/new` and `session/load` responses when `result.configOptions` already provides a non-empty `select` option with `category: "model"`. Modern ACP harnesses then show clean base models with a separate thinking selector instead of duplicate suffixed model entries. Pass `--legacy-models` to pass stdio through unchanged and keep `result.models`.
+With a v0.5.0 daemon, account failover is enabled by default and requires no client plugin. The wrapper keeps the ACP connection and session ID, starts a fresh official CLI session, and restores the model, thinking level, and mode. It can switch accounts up to twice per prompt for rate limits, authentication failures, or transient errors. Account validation and terms violations stop failover.
+
+- Before a tool call, permission request, or visible output, the wrapper retries the prompt with its original request ID.
+- After any of those events, the wrapper returns the interrupted turn with a notice. The next prompt uses the replacement account. The wrapper never replays the interrupted work.
+- A replacement receives up to 12,000 characters of redacted recent conversation and tool names with its first prompt. Tool results and thought text are excluded. If no replacement is available or setup fails, the wrapper returns an error and closes the connection.
+
+Use `--no-failover` to stay on the selected account and retain model normalization. `--legacy-models` also disables failover and passes stdio through unchanged.
+
+By default, `agy-gateway-acp` omits deprecated `result.models` on `session/new` and `session/load` responses when `result.configOptions` already provides a non-empty `select` option with `category: "model"`. Modern ACP harnesses then show clean base models with a separate thinking selector instead of duplicate suffixed model entries.
 
 ## Architecture
 
@@ -283,7 +292,7 @@ Any catalog model ID may append a reasoning effort suffix (`none`, `low`, `mediu
 
 | Method &amp; Path | Description |
 | --- | --- |
-| `GET /health` | Service status, name, version (`0.4.0`), and uptime |
+| `GET /health` | Service status, name, version (`0.5.0`), and uptime |
 | `GET /v1/models` | OpenAI-compatible model catalog with `agy_bucket` |
 | `POST /v1/chat/completions` | Chat completion endpoint (streaming SSE or JSON, optional `reasoning_effort`) |
 | `GET /api/overview` | Auth state, model count, account summary, active requests, and daily totals |
@@ -299,8 +308,8 @@ Any catalog model ID may append a reasoning effort suffix (`none`, `low`, `mediu
 | `PUT`, `POST /api/accounts/reorder` | Update account priority order |
 | `POST /api/accounts/:id/refresh` | Refresh quota for a single account |
 | `POST /api/accounts/refresh-all` | Refresh quota for all accounts |
-| `GET`, `POST /api/router/select` | Inspect or reserve the next eligible account for routing |
-| `POST /api/events/acp` | Record ACP session lifecycle events |
+| `GET`, `POST /api/router/select` | Inspect or reserve an account. POST accepts `excludeAccountIds` (up to 20 nonempty IDs of at most 128 characters, duplicates ignored) and `model` to resolve `auto` to `gemini` or `3p` |
+| `POST /api/events/acp` | Record ACP lifecycle events. `account_error` takes `sessionId`, `accountId`, `bucket`, `errorKind` and optional `model`, `error`, `failoverAttempts`, `releaseSession`. It applies account policy, logs a redacted error and releases the slot unless `releaseSession` is false |
 
 </details>
 

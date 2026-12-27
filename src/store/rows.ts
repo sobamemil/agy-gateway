@@ -20,6 +20,7 @@ const LOG_STATUSES: ReadonlySet<string> = new Set([
   "success",
   "error",
   "cancelled",
+  "rate_limited",
   "acp_started",
   "acp_ended",
   "acp_exit",

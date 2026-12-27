@@ -107,6 +107,7 @@ export class AcpChild {
     options: ProxyOptions, excluded: readonly string[], model: string | undefined,
     signal: AbortSignal, onLine: (line: string) => void,
   ): Promise<AcpChild> {
+    signal.throwIfAborted();
     const { gatewayUrl, authToken, bucket, dbPath } = options;
     const sessionId = randomUUID();
     const selection = await resolveAcpSelection(gatewayUrl, bucket, sessionId, authToken, excluded, model);

@@ -161,10 +161,11 @@ export function injectHandoffContext(params: Frame, handoff: string): Frame {
 export function turnEffects(frame: Frame) {
   const kind = record(record(frame.params).update).sessionUpdate;
   const tool = kind === "tool_call" || kind === "tool_call_update";
+  const agentRequest = frame.method !== undefined && frame.id !== undefined;
   return {
-    sawToolCall: tool || frame.method === "session/request_permission" ||
+    sawToolCall: tool || agentRequest || frame.method === "session/request_permission" ||
       frame.method === "fs/write_text_file" || frame.method === "terminal/create",
-    emittedOutputToClient: tool || kind === "agent_message_chunk" || kind === "agent_thought_chunk",
+    emittedOutputToClient: tool || agentRequest || kind === "plan" || kind === "agent_message_chunk" || kind === "agent_thought_chunk",
   };
 }
 

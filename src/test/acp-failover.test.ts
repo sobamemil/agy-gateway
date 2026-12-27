@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
+import { AcpChild } from "../acp/child.js";
 import {
   appendTurn, classifyAcpTurnFailure, decideFailoverAction, injectHandoffContext, MAX_HANDOFF_CHARS,
   renderHandoff, rewriteAgentMessageSessionId, rewriteClientMessageSessionId, trackSession, turnEffects,
@@ -319,3 +320,33 @@ test("retry requires an eligible failure, remaining hops and zero observable eff
   }
   assert.equal(classifyAcpTurnFailure({ stderr: "503 unavailable" })?.kind, "transient");
 });
+
+test("an already cancelled child launch skips daemon selection and release", async (t) => {
+  const harness = await createTestHarness();
+  t.after(() => harness.close());
+  const requests: string[] = [];
+  harness.gateway.server.on("request", request => requests.push(request.url ?? ""));
+  const signal = AbortSignal.abort();
+  const options = {
+    gatewayUrl: { baseUrl: harness.baseUrl, loopback: true }, authToken: null,
+    bucket: "auto", dbPath: join(harness.gatewayHome, "state.db"), extraArgs: [], legacyModels: false, failover: true,
+  } as const;
+  await assert.rejects(AcpChild.open(options, ["acc-alpha"], "gemini-4-neon", signal, assert.fail),
+    { name: "AbortError" });
+  assert.deepEqual(requests, []);
+});
+
+for (const [event, frame] of [
+  ["plan", { method: "session/update", params: { update: { sessionUpdate: "plan", entries: [] } } }],
+  ["read", { method: "fs/read_text_file", id: 0 }],
+  ["terminal", { method: "terminal/create", id: "cmd" }],
+  ["extension", { method: "_custom/request", id: "custom" }],
+] as const) {
+  test("observable ACP activity prevents replay after " + event, () => {
+    const classification = classifyAcpTurnFailure({ error: { code: 429, message: "quota exhausted" } });
+    assert.ok(classification);
+    const effects = turnEffects(frame);
+    assert.equal(decideFailoverAction({ classification, ...effects, hopCount: 0, maxHops: MAX_FAILOVER_HOPS }),
+      "swap_for_next_turn");
+  });
+}

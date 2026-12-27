@@ -254,6 +254,8 @@ export function logStatusInfo(log) {
   switch (log.status) {
     case "success":
       return { key: "success", label: t("logs.statusSuccess"), pill: "ok" };
+    case "rate_limited":
+      return { key: "rate_limited", label: t("logs.statusRateLimited"), pill: "warn" };
     case "error":
       return log.httpStatus === 429
         ? { key: "rate_limited", label: t("logs.statusRateLimited"), pill: "warn" }

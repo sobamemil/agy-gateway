@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { createTestHarness } from "./server-harness.js";
 
 interface CallsKpi {
   readonly value: string;
@@ -8,6 +9,9 @@ interface CallsKpi {
 }
 
 interface LogVm {
+  readonly statusKey: string;
+  readonly statusLabel: string;
+  readonly statusPill: string;
   readonly tokens: { readonly input: number | null; readonly output: number | null; readonly cache: number | null };
   readonly cacheReused: boolean;
 }
@@ -195,6 +199,40 @@ test("KPI #4 subtitle appends cache hit rate from overview or logs", async () =>
     ).foot,
     "Last 24h · Success 100%",
   );
+});
+
+test("ACP rate limits without HTTP status or retries stay visible in Issues in EN and KO", async (t) => {
+  const harness = await createTestHarness();
+  t.after(async () => {
+    const { refresher } = harness.gateway.context;
+    if (refresher.isRefreshing("acc-alpha")) {
+      await refresher.refreshAccount("acc-alpha");
+    }
+    await harness.close();
+  });
+  const event = await harness.http("/api/events/acp", {
+    method: "POST",
+    body: { event: "account_error", sessionId: "limit", accountId: "acc-alpha", bucket: "gemini",
+      errorKind: "rate_limit", failoverAttempts: 0 },
+  });
+  assert.equal(event.status, 202);
+  const response = await harness.http("/api/logs?interface=acp");
+  const [log] = (response.body as { logs: Record<string, unknown>[] }).logs;
+  assert.equal(log.interface, "acp");
+  assert.equal(log.status, "rate_limited");
+  assert.equal(log.httpStatus, null);
+  assert.equal(log.failoverAttempts, 0);
+
+  const i18n = (await import(i18nUrl)) as I18nModule;
+  const { buildLogVM, filterLogs } = (await import(viewModelsUrl)) as ViewModelsModule;
+  for (const [locale, label] of [["ko", "한도 초과"], ["en", "429 Limit"]]) {
+    i18n.setLocale(locale, { persist: false });
+    const vm = buildLogVM(log);
+    assert.equal(vm.statusKey, "rate_limited");
+    assert.equal(vm.statusLabel, label);
+    assert.equal(vm.statusPill, "warn");
+    assert.deepEqual(filterLogs([vm], "issues"), [vm]);
+  }
 });
 
 test("Log VM exposes cacheReadTokens with separators and cacheReused pill flag", async () => {

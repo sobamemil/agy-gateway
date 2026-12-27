@@ -164,7 +164,8 @@ const VALIDATION_PATTERN = /VALIDATION_REQUIRED|validation[_ -]required|account 
 const RATE_LIMIT_PATTERN =
   /\b429\b|rate[ _-]?limit|quota[ _-]?(?:exhausted|exceeded|reached)|resource[ _-]?exhausted|too many requests|usage limit|hit your (?:weekly|5-hour|five hour|usage) limit|weekly limit/i;
 const AUTHENTICATION_PATTERN =
-  /\b401\b|not (?:signed|logged) in|login required|unauthenticated|authentication (?:failed|required)|invalid credentials|invalid_grant|token expired|re-?authenticate|please (?:sign|log) in/i;
+  /\b401\b|not (?:signed|logged) in|login required|unauthenticated|authentication (?:failed|required)|invalid credentials|invalid_grant|token expired|please (?:sign|log) in/i;
+const REAUTHENTICATE_PATTERN = /re-?authenticate/i;
 const TRANSIENT_PATTERN =
   /\b(?:408|500|502|503|504)\b|timed? ?out|ETIMEDOUT|ECONNRESET|ECONNREFUSED|ECONNABORTED|EPIPE|ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|no such host|dial tcp|TLS handshake timeout|network is unreachable|temporary failure in name resolution|connection reset by peer|\bEOF\b|socket hang up|temporarily unavailable|service unavailable|overloaded|try again|internal server error/i;
 
@@ -222,6 +223,9 @@ export function classifyAgyError(rawText: string, exitCode: number | null = null
   }
   if (TRANSIENT_PATTERN.test(redacted)) {
     return classificationFor("transient", fallbackSummary);
+  }
+  if (REAUTHENTICATE_PATTERN.test(redacted)) {
+    return classificationFor("authentication", fallbackSummary);
   }
   return classificationFor("unknown", fallbackSummary);
 }

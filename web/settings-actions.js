@@ -42,7 +42,7 @@ export function resetSettingsDraft() {
 }
 
 export async function saveSettings() {
-  if (store.saving || !store.draft) {
+  if (store.saving || !store.draft || !store.settingsDirty) {
     return;
   }
   const validation = validateSettingsDraft(store.draft);

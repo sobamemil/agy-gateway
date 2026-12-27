@@ -91,19 +91,38 @@ function draftState() {
   const saved = store.settings ?? DEFAULT_SETTINGS;
   const draft = store.draft ?? draftFromSettings(saved);
   let differs = normalizeStrategy(draft.strategy) !== normalizeStrategy(DEFAULT_SETTINGS.strategy);
+  let savedDiffers = normalizeStrategy(saved.strategy) !== normalizeStrategy(DEFAULT_SETTINGS.strategy);
   let dirty = normalizeStrategy(draft.strategy) !== normalizeStrategy(saved.strategy);
   for (const field of NUMBER_FIELDS) {
     const raw = String(draft[field.key] ?? "").trim();
+    const savedRaw = String(saved[field.key] ?? DEFAULT_SETTINGS[field.key]);
     if (raw !== String(DEFAULT_SETTINGS[field.key])) differs = true;
-    if (raw !== String(saved[field.key] ?? DEFAULT_SETTINGS[field.key])) dirty = true;
+    if (savedRaw !== String(DEFAULT_SETTINGS[field.key])) savedDiffers = true;
+    if (raw !== savedRaw) dirty = true;
   }
   for (const field of TOGGLE_FIELDS) {
     const current = Boolean(draft[field.key]);
-    if (current !== toggleValue(DEFAULT_SETTINGS, field.key)) differs = true;
-    if (current !== toggleValue(saved, field.key)) dirty = true;
+    const savedFlag = toggleValue(saved, field.key);
+    const defaultFlag = toggleValue(DEFAULT_SETTINGS, field.key);
+    if (current !== defaultFlag) differs = true;
+    if (savedFlag !== defaultFlag) savedDiffers = true;
+    if (current !== savedFlag) dirty = true;
   }
   const validation = validateSettingsDraft(draft);
-  return { saved, draft, differs, dirty, valid: validation.valid, errors: validation.errors };
+  return { saved, draft, differs, savedDiffers, dirty, valid: validation.valid, errors: validation.errors };
+}
+
+function advancedSummaryState(state) {
+  if (state.dirty) return { text: "변경 대기", isCustom: false, isPending: true };
+  if (state.savedDiffers) return { text: "사용자 지정 적용 중", isCustom: true, isPending: false };
+  return { text: "기본값 사용 중", isCustom: false, isPending: false };
+}
+
+function paintAdvancedSummary(statusNode, state) {
+  const summary = advancedSummaryState(state);
+  statusNode.textContent = summary.text;
+  statusNode.classList.toggle("is-custom", summary.isCustom);
+  statusNode.classList.toggle("is-pending", summary.isPending);
 }
 
 function heroViewModel(savedStrategy, draftStrategy) {
@@ -305,11 +324,11 @@ function createUiRefs(refs) {
       if (entry.input.checked !== selected) entry.input.checked = selected;
     }
     paintHero(refs.heroRefs, state, store.saving);
+    if (!store.saveError) clear(refs.bannerSlot);
     refs.saveButton.disabled = store.saving || !state.dirty || !state.valid;
     refs.resetButton.classList.toggle("is-placeholder", !state.differs);
     refs.resetButton.disabled = store.saving;
-    refs.advancedStatus.textContent = state.differs ? "사용자 지정 적용 중" : "기본값 사용 중";
-    refs.advancedStatus.classList.toggle("is-custom", state.differs);
+    paintAdvancedSummary(refs.advancedStatus, state);
     paintFeedback(refs.feedback, state);
     actions.updateTabDot();
   };
@@ -326,7 +345,8 @@ function buildAdvancedSection(state, saving, fields) {
   const optimize = rowsForGroup("optimize");
   const optimizeRows = [buildToggleRow(TOGGLE_FIELDS[1], state, saving), buildNumberRow(optimize[0], state, saving, fields), buildToggleRow(TOGGLE_FIELDS[2], state, saving), buildNumberRow(optimize[1], state, saving, fields)];
   const refreshRow = buildNumberRow(rowsForGroup("refresh")[0], state, saving, fields);
-  const statusNode = h("span", { class: `settings-advanced__status${state.differs ? " is-custom" : ""}`, text: state.differs ? "사용자 지정 적용 중" : "기본값 사용 중" });
+  const statusNode = h("span", { class: "settings-advanced__status" });
+  paintAdvancedSummary(statusNode, state);
   const isOpen = store.settingsAdvancedOpen === null ? state.differs : Boolean(store.settingsAdvancedOpen);
   const details = h(
     "details",
@@ -368,7 +388,7 @@ function buildPanelDom(state, saving, fields) {
     h("div", { class: "settings-footer" }, resetButton, h("div", { class: "settings-footer__end" }, feedback, saveButton)),
   );
   if (saving) panel.setAttribute("aria-busy", "true");
-  return { panel, resetButton, feedback, saveButton, advancedStatus: advanced.statusNode, heroRefs, radioEntries: advanced.radioEntries };
+  return { panel, bannerSlot, resetButton, feedback, saveButton, advancedStatus: advanced.statusNode, heroRefs, radioEntries: advanced.radioEntries };
 }
 
 function wireFieldEvents(fields) {

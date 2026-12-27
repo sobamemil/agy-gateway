@@ -276,7 +276,7 @@ h1, h2, h3, p { margin: 0; }
 .settings-advanced__summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 20px; cursor: pointer; list-style: none; user-select: none; color: var(--text-2); font-size: 13px; line-height: 19px; font-weight: var(--fw-medium); }
 .settings-advanced__summary::-webkit-details-marker { display: none; } .settings-advanced__summary:hover { background: var(--surface-2); color: var(--text-1); }
 .settings-advanced__title { display: inline-flex; align-items: center; gap: 6px; } .settings-advanced__title .icon { width: 14px; height: 14px; color: var(--text-3); transition: transform var(--dur-fast) var(--ease-out); }
-.settings-advanced[open] .settings-advanced__title .icon { transform: rotate(90deg); } .settings-advanced__status { font-size: 12px; line-height: 17px; font-weight: var(--fw-regular); color: var(--text-3); } .settings-advanced__status.is-custom { color: var(--accent-text); }
+.settings-advanced[open] .settings-advanced__title .icon { transform: rotate(90deg); } .settings-advanced__status { font-size: 12px; line-height: 17px; font-weight: var(--fw-regular); color: var(--text-3); } .settings-advanced__status.is-custom { color: var(--accent-text); } .settings-advanced__status.is-pending { color: var(--warn-text); }
 .settings-group__head { padding: 16px 20px 8px; font-size: 13px; line-height: 18px; font-weight: var(--fw-semibold); color: var(--text-2); }
 .settings-row { display: grid; grid-template-columns: minmax(0, 1fr) 168px; align-items: center; column-gap: 24px; padding: 12px 20px; }
 .settings-group__rows .settings-row:first-child { padding-top: 8px; }

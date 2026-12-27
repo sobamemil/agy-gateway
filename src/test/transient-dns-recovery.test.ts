@@ -34,6 +34,7 @@ test("classifyAgyError classifies DNS and transport failures as transient even w
     "temporary failure in name resolution",
     "read tcp 127.0.0.1:1234: connection reset by peer",
     'Post "https://oauth2.googleapis.com/token": EOF',
+    "Failed to reauthenticate: dial tcp: lookup oauth2.googleapis.com: no such host",
   ];
   for (const sample of transientSamples) {
     const result = classifyAgyError(sample, 1);
@@ -50,6 +51,7 @@ test("classifyAgyError classifies DNS and transport failures as transient even w
     "token expired",
     "401 invalid credentials: EOF",
     "not signed in: request timed out",
+    "Account needs to reauthenticate",
   ];
   for (const sample of authSamples) {
     const result = classifyAgyError(sample, 1);

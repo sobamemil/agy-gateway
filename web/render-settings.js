@@ -2,35 +2,35 @@ import { h, clear, sk, pill, buildBanner, emptyBlock, makeButton, setBusy } from
 import { icon } from "./icons.js";
 import { store, actions, DEFAULT_SETTINGS } from "./state.js";
 import { formatClock } from "./format.js";
-import { getResolvedSystemScheme, getThemeMode, setThemeMode } from "./theme.js";
+import { t } from "./i18n.js";
+import { buildPreferencesSection } from "./render-preferences.js";
 
-const AUTO_DESC = "대화가 이어지면 같은 계정을 유지하고, 초기화가 임박한 잔여량을 먼저 쓰며, 혼잡하거나 한도에 도달한 계정은 자동으로 우회합니다.";
 const AUTO_HIGHLIGHTS = [
-  { title: "멀티턴 캐시 재사용", desc: "같은 대화의 다음 턴을 동일 계정으로 유지합니다." },
-  { title: "초기화 임박 잔여량 우선", desc: "5시간 60분·주간 12시간 이내 초기화 계정을 먼저 씁니다." },
-  { title: "혼잡·한도 도달 시 자동 우회", desc: "여유 슬롯과 잔여량을 계산해 혼잡한 계정을 피합니다." },
+  { titleKey: "settings.autoHighlight1Title", descKey: "settings.autoHighlight1Desc" },
+  { titleKey: "settings.autoHighlight2Title", descKey: "settings.autoHighlight2Desc" },
+  { titleKey: "settings.autoHighlight3Title", descKey: "settings.autoHighlight3Desc" },
 ];
 
 export const STRATEGY_OPTIONS = [
-  { value: "auto", title: "자동 최적화", sub: "기본값", tag: "권장", desc: AUTO_DESC },
-  { value: "fill_first", title: "Fill-First", sub: "주력 집중", tag: null, desc: "우선순위가 높은 계정부터 잔여량을 채웁니다. 예비 잔여량 아래로 내려가면 다음 계정을 씁니다." },
-  { value: "reset_drain", title: "Reset-Drain", sub: "초기화 임박 우선", tag: null, desc: "초기화가 임박한 계정부터 남은 잔여량을 먼저 씁니다. 곧 사라질 잔여량을 놓치지 않을 때 유용합니다." },
-  { value: "highest_remaining", title: "Highest-Remaining", sub: "잔여량 최대", tag: null, desc: "5시간·주간 중 더 적은 잔여량이 가장 높은 계정을 먼저 씁니다." },
+  { value: "auto", titleKey: "strategy.autoTitle", subKey: "strategy.autoSub", tagKey: "strategy.recommended", descKey: "strategy.autoDesc" },
+  { value: "fill_first", title: "Fill-First", subKey: "strategy.fillFirstSub", tagKey: null, descKey: "strategy.fillFirstDesc" },
+  { value: "reset_drain", title: "Reset-Drain", subKey: "strategy.resetDrainSub", tagKey: null, descKey: "strategy.resetDrainDesc" },
+  { value: "highest_remaining", titleKey: "strategy.highestTitle", subKey: "strategy.highestSub", tagKey: null, descKey: "strategy.highestDesc" },
 ];
 
 export const NUMBER_FIELDS = [
-  { key: "reservePct", group: "protect", label: "예비 잔여량", helper: "이 값 이하로 남은 계정은 새 호출에 쓰지 않습니다.", suffix: "%", min: 0, max: 100, error: "0에서 100 사이의 정수를 입력하세요." },
-  { key: "maxConcurrentPerAccount", group: "protect", label: "계정당 최대 동시 요청", helper: "한 계정에 동시에 보낼 수 있는 요청 수입니다.", suffix: "개", min: 1, max: 20, error: "1에서 20 사이의 정수를 입력하세요." },
-  { key: "defaultCooldownMin", group: "protect", label: "쿨다운", helper: "한도 소진이나 일시 오류가 난 계정을 잠시 제외합니다.", suffix: "분", min: 1, max: 1440, error: "1에서 1440 사이의 정수를 입력하세요." },
-  { key: "usagePollIntervalSec", group: "refresh", label: "자동 갱신 주기", helper: "계정 쿼터를 자동으로 다시 확인하는 간격입니다. 5초에서 3600초 사이로 설정하세요.", suffix: "초", min: 5, max: 3600, error: "5에서 3600 사이의 정수를 입력하세요." },
-  { key: "stickyCacheTtlMin", group: "optimize", label: "캐시 유지 시간", helper: "세션 캐시를 유지하는 시간입니다. 5분에서 240분 사이로 설정하세요.", suffix: "분", min: 5, max: 240, error: "5에서 240 사이의 정수를 입력하세요." },
-  { key: "streamIdleTimeoutSec", group: "optimize", label: "스트림 무응답 타임아웃", helper: "Mac 슬립 클록 점프 자동 보정", suffix: "초", min: 30, max: 1800, error: "30에서 1800 사이의 정수를 입력하세요." },
+  { key: "reservePct", group: "protect", labelKey: "settings.fieldReserveLabel", helperKey: "settings.fieldReserveHelper", suffix: "%", min: 0, max: 100, errorKey: "settings.fieldReserveErr" },
+  { key: "maxConcurrentPerAccount", group: "protect", labelKey: "settings.fieldConcLabel", helperKey: "settings.fieldConcHelper", suffixKey: "settings.unitSlots", min: 1, max: 20, errorKey: "settings.fieldConcErr" },
+  { key: "defaultCooldownMin", group: "protect", labelKey: "settings.fieldCooldownLabel", helperKey: "settings.fieldCooldownHelper", suffixKey: "settings.unitMin", min: 1, max: 1440, errorKey: "settings.fieldCooldownErr" },
+  { key: "usagePollIntervalSec", group: "refresh", labelKey: "settings.fieldPollLabel", helperKey: "settings.fieldPollHelper", suffixKey: "settings.unitSec", min: 5, max: 3600, errorKey: "settings.fieldPollErr" },
+  { key: "stickyCacheTtlMin", group: "optimize", labelKey: "settings.fieldStickyTtlLabel", helperKey: "settings.fieldStickyTtlHelper", suffixKey: "settings.unitMin", min: 5, max: 240, errorKey: "settings.fieldStickyTtlErr" },
+  { key: "streamIdleTimeoutSec", group: "optimize", labelKey: "settings.fieldIdleLabel", helperKey: "settings.fieldIdleHelper", suffixKey: "settings.unitSec", min: 30, max: 1800, errorKey: "settings.fieldIdleErr" },
 ];
 
 export const TOGGLE_FIELDS = [
-  { key: "preferEarlierReset", label: "초기화 임박 계정 우선", helper: "같은 조건이면 초기화가 임박한 계정을 먼저 씁니다." },
-  { key: "stickyCacheEnabled", label: "멀티턴 세션 캐시 재사용", helper: "같은 대화의 다음 턴을 같은 계정으로 보내 캐시를 재사용합니다." },
-  { key: "warmServerEnabled", label: "격리 계정 워밍업 서버", helper: "격리 계정 유휴 15분 후 자동 종료" },
+  { key: "preferEarlierReset", labelKey: "settings.toggleResetLabel", helperKey: "settings.toggleResetHelper" },
+  { key: "stickyCacheEnabled", labelKey: "settings.toggleStickyLabel", helperKey: "settings.toggleStickyHelper" },
+  { key: "warmServerEnabled", labelKey: "settings.toggleWarmLabel", helperKey: "settings.toggleWarmHelper" },
 ];
 
 export function normalizeStrategy(value) {
@@ -50,18 +50,16 @@ export function draftFromSettings(settings) {
     stickyCacheEnabled: toggleValue(source, "stickyCacheEnabled"),
     warmServerEnabled: toggleValue(source, "warmServerEnabled"),
   };
-  for (const field of NUMBER_FIELDS) {
-    const raw = source[field.key];
-    draft[field.key] = String(raw === undefined || raw === null ? DEFAULT_SETTINGS[field.key] : raw);
-  }
+  for (const field of NUMBER_FIELDS) draft[field.key] = String(source[field.key] ?? DEFAULT_SETTINGS[field.key]);
   return draft;
 }
 
 export function validateSettingsField(field, rawValue) {
   const raw = String(rawValue ?? "").trim();
-  if (!/^-?\d+$/.test(raw)) return field.error;
+  const msg = t(field.errorKey);
+  if (!/^-?\d+$/.test(raw)) return msg;
   const value = Number.parseInt(raw, 10);
-  return value < field.min || value > field.max ? field.error : "";
+  return value < field.min || value > field.max ? msg : "";
 }
 
 export function validateSettingsDraft(draft) {
@@ -69,22 +67,15 @@ export function validateSettingsDraft(draft) {
   let valid = true;
   for (const field of NUMBER_FIELDS) {
     const message = validateSettingsField(field, draft[field.key]);
-    if (message) {
-      errors[field.key] = message;
-      valid = false;
-    }
+    if (message) { errors[field.key] = message; valid = false; }
   }
   return { valid, errors };
 }
 
 export function settingsPatchFromDraft(draft) {
   const patch = { strategy: normalizeStrategy(draft.strategy) };
-  for (const field of NUMBER_FIELDS) {
-    patch[field.key] = Number.parseInt(String(draft[field.key]).trim(), 10);
-  }
-  for (const field of TOGGLE_FIELDS) {
-    patch[field.key] = Boolean(draft[field.key]);
-  }
+  for (const field of NUMBER_FIELDS) patch[field.key] = Number.parseInt(String(draft[field.key]).trim(), 10);
+  for (const field of TOGGLE_FIELDS) patch[field.key] = Boolean(draft[field.key]);
   return patch;
 }
 
@@ -114,9 +105,9 @@ function draftState() {
 }
 
 function advancedSummaryState(state) {
-  if (state.dirty) return { text: "변경 대기", isCustom: false, isPending: true };
-  if (state.savedDiffers) return { text: "사용자 지정 적용 중", isCustom: true, isPending: false };
-  return { text: "기본값 사용 중", isCustom: false, isPending: false };
+  if (state.dirty) return { text: t("settings.advPending"), isCustom: false, isPending: true };
+  if (state.savedDiffers) return { text: t("settings.advCustom"), isCustom: true, isPending: false };
+  return { text: t("settings.advDefault"), isCustom: false, isPending: false };
 }
 
 function paintAdvancedSummary(statusNode, state) {
@@ -129,10 +120,10 @@ function paintAdvancedSummary(statusNode, state) {
 function heroViewModel(savedStrategy, draftStrategy) {
   const savedAuto = savedStrategy === "auto";
   const draftAuto = draftStrategy === "auto";
-  if (savedAuto && draftAuto) return { active: true, kind: "ok", label: "적용 중", note: "", showSwitch: false };
-  if (savedAuto && !draftAuto) return { active: false, kind: "wait", label: "변경 대기", note: "변경 사항을 저장하면 수동 설정이 적용됩니다.", showSwitch: true };
-  if (!savedAuto && draftAuto) return { active: false, kind: "wait", label: "변경 대기", note: "변경 사항을 저장하면 자동 최적화가 적용됩니다.", showSwitch: false };
-  return { active: false, kind: "wait", label: "수동 설정 적용 중", note: "", showSwitch: true };
+  if (savedAuto && draftAuto) return { active: true, kind: "ok", label: t("settings.heroActive"), note: "", showSwitch: false };
+  if (savedAuto && !draftAuto) return { active: false, kind: "wait", label: t("settings.heroPending"), note: t("settings.heroPendingManual"), showSwitch: true };
+  if (!savedAuto && draftAuto) return { active: false, kind: "wait", label: t("settings.heroPending"), note: t("settings.heroPendingAuto"), showSwitch: false };
+  return { active: false, kind: "wait", label: t("settings.heroManual"), note: "", showSwitch: true };
 }
 
 function paintHero(heroRefs, state, saving) {
@@ -146,11 +137,7 @@ function paintHero(heroRefs, state, saving) {
 }
 
 function buildSkeleton() {
-  return h(
-    "div",
-    { class: "settings-panel", "aria-busy": "true" },
-    h("div", { class: "settings-skeleton" }, sk(120, 16), sk("100%", 36), sk("100%", 56, 8)),
-  );
+  return h("div", { class: "settings-panel", "aria-busy": "true" }, h("div", { class: "settings-skeleton" }, sk(120, 16), sk("100%", 36), sk("100%", 56, 8)));
 }
 
 function switchToAuto() {
@@ -163,30 +150,14 @@ function switchToAuto() {
 
 function buildAutoHeroCard(state, saving) {
   const pillSlot = h("span", { class: "settings-auto-card__pill" });
-  const switchButton = makeButton({
-    variant: "ghost",
-    label: "자동 최적화로 전환",
-    onClick: () => switchToAuto(),
-    className: "settings-auto-switch",
-  });
+  const switchButton = makeButton({ variant: "ghost", label: t("settings.switchToAuto"), onClick: () => switchToAuto(), className: "settings-auto-switch" });
   const note = h("p", { class: "settings-auto-card__note" });
-  const list = h(
-    "ul",
-    { class: "settings-auto-list" },
-    AUTO_HIGHLIGHTS.map((item) =>
-      h("li", { class: "settings-auto-list__item" }, h("span", { class: "settings-auto-list__title", text: item.title }), h("span", { class: "settings-auto-list__desc", text: item.desc })),
-    ),
-  );
+  const list = h("ul", { class: "settings-auto-list" }, AUTO_HIGHLIGHTS.map((item) => h("li", { class: "settings-auto-list__item" }, h("span", { class: "settings-auto-list__title", text: t(item.titleKey) }), h("span", { class: "settings-auto-list__desc", text: t(item.descKey) }))));
   const card = h(
     "section",
     { class: "settings-auto-card", "aria-labelledby": "settings-auto-title" },
-    h(
-      "div",
-      { class: "settings-auto-card__head" },
-      h("div", { class: "settings-auto-card__heading" }, h("h3", { class: "settings-auto-card__title", id: "settings-auto-title", text: "자동 최적화" })),
-      h("div", { class: "settings-auto-card__status" }, pillSlot, switchButton),
-    ),
-    h("p", { class: "settings-auto-card__desc", text: AUTO_DESC }),
+    h("div", { class: "settings-auto-card__head" }, h("div", { class: "settings-auto-card__heading" }, h("h3", { class: "settings-auto-card__title", id: "settings-auto-title", text: t("settings.autoTitle") })), h("div", { class: "settings-auto-card__status" }, pillSlot, switchButton)),
+    h("p", { class: "settings-auto-card__desc", text: t("strategy.autoDesc") }),
     note,
     list,
   );
@@ -197,6 +168,7 @@ function buildAutoHeroCard(state, saving) {
 
 function buildRadioRow(option, selected, disabled) {
   const input = h("input", { type: "radio", name: "strategy", value: option.value, checked: selected, disabled });
+  const titleText = option.titleKey ? t(option.titleKey) : option.title;
   const row = h(
     "label",
     { class: `radio-row${selected ? " is-selected" : ""}`, dataset: { radio: option.value } },
@@ -205,8 +177,8 @@ function buildRadioRow(option, selected, disabled) {
     h(
       "span",
       { class: "radio-row__text" },
-      h("span", { class: "radio-row__title" }, option.title, option.tag ? h("span", { class: "tag-rec", text: option.tag }) : null, option.sub ? h("span", { class: "radio-row__sub", text: option.sub }) : null),
-      h("span", { class: "radio-row__desc", text: option.desc }),
+      h("span", { class: "radio-row__title" }, titleText, option.tagKey ? h("span", { class: "tag-rec", text: t(option.tagKey) }) : null, option.subKey ? h("span", { class: "radio-row__sub", text: t(option.subKey) }) : null),
+      h("span", { class: "radio-row__desc", text: t(option.descKey) }),
     ),
   );
   return { row, input };
@@ -231,7 +203,7 @@ function buildStrategyGroup(state, saving, toggleBuilder) {
   const node = h(
     "div",
     { class: "settings-group", role: "group", "aria-labelledby": "settings-group-strategy" },
-    h("h3", { class: "settings-group__head", id: "settings-group-strategy", text: "분배 방식" }),
+    h("h3", { class: "settings-group__head", id: "settings-group-strategy", text: t("settings.groupStrategy") }),
     group,
     h("div", { class: "settings-group__rows" }, routingRow),
   );
@@ -241,12 +213,12 @@ function buildStrategyGroup(state, saving, toggleBuilder) {
 function buildToggleRow(field, state, saving) {
   const checked = Boolean(state.draft[field.key]);
   const input = h("input", { type: "checkbox", role: "switch", id: `setting-${field.key}`, class: "toggle__input", checked, disabled: saving });
-  const stateLabel = h("span", { class: "toggle__state", text: checked ? "켜짐" : "꺼짐" });
+  const stateLabel = h("span", { class: "toggle__state", text: checked ? t("settings.toggleOn") : t("settings.toggleOff") });
   const control = h("label", { class: "toggle", for: `setting-${field.key}` }, input, h("span", { class: "toggle__track", "aria-hidden": "true" }, h("span", { class: "toggle__thumb" })), stateLabel);
   const row = h(
     "div",
     { class: `settings-row toggle-row${checked ? " is-checked" : ""}` },
-    h("div", {}, h("label", { class: "settings-row__label", for: `setting-${field.key}`, text: field.label }), h("div", { class: "settings-row__helper", text: field.helper })),
+    h("div", {}, h("label", { class: "settings-row__label", for: `setting-${field.key}`, text: t(field.labelKey) }), h("div", { class: "settings-row__helper", text: t(field.helperKey) })),
     control,
   );
   input.addEventListener("change", () => {
@@ -255,7 +227,7 @@ function buildToggleRow(field, state, saving) {
     store.savedAt = null;
     store.saveError = false;
     row.classList.toggle("is-checked", input.checked);
-    stateLabel.textContent = input.checked ? "켜짐" : "꺼짐";
+    stateLabel.textContent = input.checked ? t("settings.toggleOn") : t("settings.toggleOff");
     actions.updateSettingsUi();
   });
   return row;
@@ -281,11 +253,12 @@ function buildNumberRow(field, state, saving, handlers) {
   }
   const errorNode = h("div", { class: "num-field__error", id: `setting-${field.key}-error`, text: errorText, hidden: !errorText });
   handlers.push({ field, input, errorNode });
+  const suffix = field.suffixKey ? t(field.suffixKey) : field.suffix;
   return h(
     "div",
     { class: "settings-row" },
-    h("div", {}, h("label", { class: "settings-row__label", for: `setting-${field.key}`, text: field.label }), h("div", { class: "settings-row__helper", text: field.helper })),
-    h("div", { class: "num-wrap" }, h("div", { class: "num-field" }, input, h("span", { class: "num-field__suffix", "aria-hidden": "true", text: field.suffix })), errorNode),
+    h("div", {}, h("label", { class: "settings-row__label", for: `setting-${field.key}`, text: t(field.labelKey) }), h("div", { class: "settings-row__helper", text: t(field.helperKey) })),
+    h("div", { class: "num-wrap" }, h("div", { class: "num-field" }, input, h("span", { class: "num-field__suffix", "aria-hidden": "true", text: suffix })), errorNode),
   );
 }
 
@@ -301,12 +274,12 @@ function paintFeedback(feedback, state) {
   if (store.saving) { clear(feedback); return; }
   if (state.dirty && state.valid) {
     feedback.className = "settings-feedback settings-feedback--warn";
-    clear(feedback, "저장되지 않은 변경 사항");
+    clear(feedback, t("settings.feedbackUnsaved"));
     return;
   }
   if (!state.dirty && store.savedAt) {
     feedback.className = "settings-feedback settings-feedback--ok";
-    clear(feedback, icon("check"), h("span", { text: `저장됨 · ${formatClock(store.savedAt)}` }));
+    clear(feedback, icon("check"), h("span", { text: t("settings.feedbackSaved", { time: formatClock(store.savedAt) }) }));
     return;
   }
   feedback.className = "settings-feedback";
@@ -352,80 +325,36 @@ function buildAdvancedSection(state, saving, fields) {
   const details = h(
     "details",
     { class: "settings-advanced", open: isOpen },
-    h("summary", { class: "settings-advanced__summary" }, h("span", { class: "settings-advanced__title" }, icon("chevron-right", 14), h("span", { text: "고급 설정" })), statusNode),
+    h("summary", { class: "settings-advanced__summary" }, h("span", { class: "settings-advanced__title" }, icon("chevron-right", 14), h("span", { text: t("settings.advancedTitle") })), statusNode),
     h(
       "div",
       { class: "settings-advanced__body" },
       strategy.node,
-      h("div", { class: "settings-group", role: "group", "aria-labelledby": "settings-group-protect" }, h("h3", { class: "settings-group__head", id: "settings-group-protect", text: "보호 및 제한" }), h("div", { class: "settings-group__rows" }, protectionRows)),
-      h("div", { class: "settings-group", role: "group", "aria-labelledby": "settings-group-optimize" }, h("h3", { class: "settings-group__head", id: "settings-group-optimize", text: "호출 최적화" }), h("div", { class: "settings-group__rows" }, optimizeRows)),
-      h("div", { class: "settings-group", role: "group", "aria-labelledby": "settings-group-refresh" }, h("h3", { class: "settings-group__head", id: "settings-group-refresh", text: "자동 갱신" }), h("div", { class: "settings-group__rows" }, refreshRow)),
+      h("div", { class: "settings-group", role: "group", "aria-labelledby": "settings-group-protect" }, h("h3", { class: "settings-group__head", id: "settings-group-protect", text: t("settings.groupProtect") }), h("div", { class: "settings-group__rows" }, protectionRows)),
+      h("div", { class: "settings-group", role: "group", "aria-labelledby": "settings-group-optimize" }, h("h3", { class: "settings-group__head", id: "settings-group-optimize", text: t("settings.groupOptimize") }), h("div", { class: "settings-group__rows" }, optimizeRows)),
+      h("div", { class: "settings-group", role: "group", "aria-labelledby": "settings-group-refresh" }, h("h3", { class: "settings-group__head", id: "settings-group-refresh", text: t("settings.groupRefresh") }), h("div", { class: "settings-group__rows" }, refreshRow)),
     ),
   );
   details.addEventListener("toggle", () => { store.settingsAdvancedOpen = details.open; });
   return { details, statusNode, radioEntries: strategy.radioEntries };
 }
 
-function buildThemeSection() {
-  const currentMode = getThemeMode();
-  const sysLabel = getResolvedSystemScheme() === "dark" ? "다크" : "라이트";
-  const options = [
-    { key: "system", label: `시스템 (${sysLabel})`, iconName: "monitor" },
-    { key: "light", label: "라이트", iconName: "sun" },
-    { key: "dark", label: "다크", iconName: "moon" },
-  ];
-  const control = h("div", { class: "segmented theme-segmented", role: "group", "aria-label": "화면 테마 선택" });
-  for (const opt of options) {
-    control.append(
-      h(
-        "button",
-        {
-          type: "button",
-          class: "segmented__btn theme-btn",
-          "aria-pressed": currentMode === opt.key ? "true" : "false",
-          dataset: { themeOption: opt.key },
-          onClick: () => {
-            setThemeMode(opt.key);
-            renderSettings();
-          },
-        },
-        icon(opt.iconName, 14),
-        h("span", { text: opt.label }),
-      ),
-    );
-  }
-  return h(
-    "div",
-    { class: "settings-theme-row" },
-    h("div", {}, h("div", { class: "settings-row__label", text: "화면 테마" }), h("div", { class: "settings-row__helper", text: "브라우저에 즉시 저장되며 다른 탭과 동기화됩니다." })),
-    control,
-  );
-}
-
 function buildPanelDom(state, saving, fields) {
   const heroRefs = buildAutoHeroCard(state, saving);
-  const themeRow = buildThemeSection();
+  const prefsRow = buildPreferencesSection({ onThemeUpdated: () => renderSettings() });
   const advanced = buildAdvancedSection(state, saving, fields);
-  const resetButton = makeButton({ variant: "ghost", label: "기본값으로 되돌리기", onClick: () => actions.resetSettingsDraft(), className: "settings-reset" });
+  const resetButton = makeButton({ variant: "ghost", label: t("settings.resetDefaults"), onClick: () => actions.resetSettingsDraft(), className: "settings-reset" });
   resetButton.classList.toggle("is-placeholder", !state.differs);
   resetButton.disabled = saving;
   const feedback = h("span", { class: "settings-feedback", role: "status", "aria-live": "polite" });
-  const saveButton = makeButton({ variant: "primary", label: "변경 사항 저장", onClick: () => actions.saveSettings(), className: "settings-save" });
+  const saveButton = makeButton({ variant: "primary", label: t("settings.saveChanges"), onClick: () => actions.saveSettings(), className: "settings-save" });
   saveButton.disabled = saving || !state.dirty || !state.valid;
-  if (saving) setBusy(saveButton, true, "저장 중…", null, "변경 사항 저장");
+  if (saving) setBusy(saveButton, true, t("common.saving"), null, t("settings.saveChanges"));
   const bannerSlot = h("div", { class: "settings-banner" });
   if (store.saveError) {
-    bannerSlot.append(buildBanner({ kind: "error", text: "설정을 저장하지 못했습니다. 잠시 후 다시 시도하세요.", actionLabel: "다시 시도", onAction: () => actions.saveSettings() }));
+    bannerSlot.append(buildBanner({ kind: "error", text: t("settings.saveError"), actionLabel: t("common.retry"), onAction: () => actions.saveSettings() }));
   }
-  const panel = h(
-    "div",
-    { class: "settings-panel" },
-    heroRefs.card,
-    themeRow,
-    advanced.details,
-    bannerSlot,
-    h("div", { class: "settings-footer" }, resetButton, h("div", { class: "settings-footer__end" }, feedback, saveButton)),
-  );
+  const panel = h("div", { class: "settings-panel" }, heroRefs.card, prefsRow, advanced.details, bannerSlot, h("div", { class: "settings-footer" }, resetButton, h("div", { class: "settings-footer__end" }, feedback, saveButton)));
   if (saving) panel.setAttribute("aria-busy", "true");
   return { panel, bannerSlot, resetButton, feedback, saveButton, advancedStatus: advanced.statusNode, heroRefs, radioEntries: advanced.radioEntries };
 }
@@ -459,7 +388,7 @@ export function renderSettings() {
     store.settingsDirty = false;
     actions.updateTabDot();
     if (store.settingsError) {
-      clear(slot, h("div", { class: "settings-panel" }, emptyBlock({ title: "설정을 불러오지 못했습니다", body: "게이트웨이 연결을 확인한 뒤 다시 시도하세요.", actionLabel: "다시 불러오기", onAction: () => actions.reloadSettings(), iconName: "alert" })));
+      clear(slot, h("div", { class: "settings-panel" }, emptyBlock({ title: t("settings.loadErrorTitle"), body: t("settings.loadErrorBody"), actionLabel: t("common.reload"), onAction: () => actions.reloadSettings(), iconName: "alert" })));
       return;
     }
     clear(slot, buildSkeleton());

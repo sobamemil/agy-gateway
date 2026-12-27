@@ -1,4 +1,5 @@
 import { h, iconButton } from "./dom.js";
+import { t } from "./i18n.js";
 
 const FOCUSABLE = 'button, [href], input, textarea, select, [tabindex]:not([tabindex="-1"])';
 
@@ -87,7 +88,7 @@ export function progressSegments(done, current, error = false) {
 }
 
 export function buildModalHeader({ eyebrow, titleId, title, onClose, segments = null }) {
-  const closeButton = iconButton({ name: "x", label: "닫기", onClick: () => onClose() });
+  const closeButton = iconButton({ name: "x", label: t("common.close"), onClick: () => onClose() });
   const top = h("div", { class: "modal__top" }, h("span", { class: "modal__eyebrow", text: eyebrow }), closeButton);
   const children = [top, h("h2", { class: "modal__title", id: titleId, text: title })];
   if (segments) {

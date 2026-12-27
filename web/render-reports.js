@@ -2,27 +2,28 @@ import { h, clear, sk, emptyBlock } from "./dom.js";
 import { store, actions } from "./state.js";
 import { formatCompactNumber, formatLatency, formatNumber, formatUsd } from "./format.js";
 import { buildReportChart, buildShareBar } from "./charts.js";
+import { t } from "./i18n.js";
 
 const RANGES = [
-  { key: "24h", label: "24시간" },
-  { key: "7d", label: "7일" },
-  { key: "30d", label: "30일" },
+  { key: "24h", labelKey: "reports.range24h" },
+  { key: "7d", labelKey: "reports.range7d" },
+  { key: "30d", labelKey: "reports.range30d" },
 ];
 
 const METRICS = [
-  { key: "requests", label: "호출 수" },
-  { key: "tokens", label: "토큰" },
+  { key: "requests", labelKey: "reports.metricRequests" },
+  { key: "tokens", labelKey: "reports.metricTokens" },
 ];
 
 function buildToolbar() {
-  const rangeSwitch = h("div", { class: "segmented", role: "group", "aria-label": "리포트 기간" });
+  const rangeSwitch = h("div", { class: "segmented", role: "group", "aria-label": t("reports.rangeAria") });
   for (const option of RANGES) {
     rangeSwitch.append(
       h("button", {
         type: "button",
         class: "segmented__btn",
         "aria-pressed": store.analyticsRange === option.key ? "true" : "false",
-        text: option.label,
+        text: t(option.labelKey),
         onClick: () => {
           if (store.analyticsRange !== option.key) {
             actions.loadAnalyticsReport(option.key);
@@ -31,14 +32,14 @@ function buildToolbar() {
       }),
     );
   }
-  const metricSwitch = h("div", { class: "segmented", role: "group", "aria-label": "차트 지표" });
+  const metricSwitch = h("div", { class: "segmented", role: "group", "aria-label": t("reports.metricAria") });
   for (const option of METRICS) {
     metricSwitch.append(
       h("button", {
         type: "button",
         class: "segmented__btn",
         "aria-pressed": store.analyticsMetric === option.key ? "true" : "false",
-        text: option.label,
+        text: t(option.labelKey),
         onClick: () => {
           if (store.analyticsMetric !== option.key) {
             store.analyticsMetric = option.key;
@@ -52,7 +53,7 @@ function buildToolbar() {
     "div",
     { class: "report-toolbar" },
     h("div", { class: "report-toolbar__controls" }, rangeSwitch, metricSwitch),
-    h("span", { class: "report-caption", text: "공개 API 단가 기반 추정치이며 실제 과금이 아닙니다" }),
+    h("span", { class: "report-caption", text: t("reports.caption") }),
   );
 }
 
@@ -68,28 +69,38 @@ function statTile(label, value, sub) {
 
 function buildSummaryTiles(summary) {
   const successPct = summary.totalRequests > 0 ? `${Math.round(summary.successRatePct)}%` : "–";
-  const cacheSub = summary.cacheSavedUsd > 0 ? `캐시 절약 ${formatUsd(summary.cacheSavedUsd)} 포함` : `캐시 재사용 ${summary.stickyReuseCount}건`;
+  const cacheSub = summary.cacheSavedUsd > 0
+    ? t("reports.tileSavingsCacheSub", { usd: formatUsd(summary.cacheSavedUsd) })
+    : t("reports.tileSavingsReuseSub", { count: summary.stickyReuseCount });
   const latMain = formatLatency(summary.avgLatencyMs);
-  const latSub = `P50 ${formatLatency(summary.p50LatencyMs)} · P95 ${formatLatency(summary.p95LatencyMs)}`;
+  const latSub = t("reports.tileLatencySub", { p50: formatLatency(summary.p50LatencyMs), p95: formatLatency(summary.p95LatencyMs) });
   return h(
     "div",
     { class: "report-stats" },
-    statTile("총 호출 · 성공률", `${formatNumber(summary.totalRequests)}건`, `성공률 ${successPct} · 오류 ${formatNumber(summary.errorRequests)}건 · 페일오버 ${formatNumber(summary.failoverRequests)}건`),
-    statTile("총 토큰", formatCompactNumber(summary.totalTokens), `입력 ${formatCompactNumber(summary.promptTokens)} · 출력 ${formatCompactNumber(summary.completionTokens)} · 캐시 ${formatCompactNumber(summary.cacheReadTokens)}`),
-    statTile("API 환산 절약액", formatUsd(summary.estimatedSavedUsd), cacheSub),
-    statTile("응답 속도", latMain, latSub),
+    statTile(
+      t("reports.tileCalls"),
+      t("common.callsUnit", { value: formatNumber(summary.totalRequests) }),
+      t("reports.tileCallsSub", { rate: successPct, errors: formatNumber(summary.errorRequests), failovers: formatNumber(summary.failoverRequests) }),
+    ),
+    statTile(
+      t("reports.tileTokens"),
+      formatCompactNumber(summary.totalTokens),
+      t("reports.tileTokensSub", { prompt: formatCompactNumber(summary.promptTokens), completion: formatCompactNumber(summary.completionTokens), cache: formatCompactNumber(summary.cacheReadTokens) }),
+    ),
+    statTile(t("reports.tileSavings"), formatUsd(summary.estimatedSavedUsd), cacheSub),
+    statTile(t("reports.tileLatency"), latMain, latSub),
   );
 }
 
 function buildModelBreakdown(byModel) {
-  const card = h("section", { class: "breakdown-card" }, h("h3", { class: "breakdown-card__title", text: "모델별 사용 비중" }), buildShareBar(byModel));
+  const card = h("section", { class: "breakdown-card" }, h("h3", { class: "breakdown-card__title", text: t("reports.modelBreakdown") }), buildShareBar(byModel));
   const table = h(
     "table",
     { class: "mini-table" },
     h(
       "thead",
       {},
-      h("tr", {}, ["모델", "호출", "토큰", "비중", "추정액"].map((label) => h("th", { scope: "col", text: label }))),
+      h("tr", {}, ["reports.colModel", "reports.colCalls", "reports.colTokens", "reports.colShare", "reports.colEst"].map((k) => h("th", { scope: "col", text: t(k) }))),
     ),
     h(
       "tbody",
@@ -116,14 +127,14 @@ function buildModelBreakdown(byModel) {
 }
 
 function buildAccountBreakdown(byAccount) {
-  const card = h("section", { class: "breakdown-card" }, h("h3", { class: "breakdown-card__title", text: "계정별 실적" }));
+  const card = h("section", { class: "breakdown-card" }, h("h3", { class: "breakdown-card__title", text: t("reports.accountBreakdown") }));
   const table = h(
     "table",
     { class: "mini-table" },
     h(
       "thead",
       {},
-      h("tr", {}, ["계정", "호출", "성공률", "캐시", "평균 지연", "토큰", "추정액"].map((label) => h("th", { scope: "col", text: label }))),
+      h("tr", {}, ["reports.colAccount", "reports.colCalls", "reports.colSuccess", "reports.colCache", "reports.colAvgLat", "reports.colTokens", "reports.colEst"].map((k) => h("th", { scope: "col", text: t(k) }))),
     ),
     h(
       "tbody",
@@ -172,7 +183,7 @@ export function renderReports() {
       h(
         "div",
         { class: "log-panel log-panel--state" },
-        emptyBlock({ title: "리포트 데이터를 불러오지 못했습니다", body: "게이트웨이 연결 상태를 확인한 뒤 다시 시도하세요.", actionLabel: "다시 시도", onAction: () => actions.loadAnalyticsReport(store.analyticsRange), iconName: "alert" }),
+        emptyBlock({ title: t("reports.loadErrorTitle"), body: t("reports.loadErrorBody"), actionLabel: t("common.retry"), onAction: () => actions.loadAnalyticsReport(store.analyticsRange), iconName: "alert" }),
       ),
     );
     return;
@@ -183,12 +194,12 @@ export function renderReports() {
   }
   if (report.summary.totalRequests === 0) {
     const chartCard = report
-      ? h("section", { class: "chart-card" }, h("h3", { class: "chart-card__title", text: "시간별 추이" }), buildReportChart(report.timeseries, store.analyticsMetric))
+      ? h("section", { class: "chart-card" }, h("h3", { class: "chart-card__title", text: t("reports.emptyChartTitle") }), buildReportChart(report.timeseries, store.analyticsMetric))
       : null;
     const empty = h(
       "div",
       { class: "log-panel log-panel--state" },
-      emptyBlock({ title: "선택한 기간에 호출 기록이 없습니다", body: "OpenAI 호환 /v1 또는 ACP 요청이 발생하면 사용량과 추정 절약액이 집계됩니다.", actionLabel: "API · 연동 보기", onAction: () => actions.setTab("clients") }),
+      emptyBlock({ title: t("reports.emptyTitle"), body: t("reports.emptyBody"), actionLabel: t("common.viewClients"), onAction: () => actions.setTab("clients") }),
     );
     clear(slot, toolbar, empty, chartCard);
     return;
@@ -196,7 +207,7 @@ export function renderReports() {
   const chartCard = h(
     "section",
     { class: "chart-card" },
-    h("div", { class: "chart-card__head" }, h("h3", { class: "chart-card__title", text: store.analyticsMetric === "tokens" ? "토큰 사용량 추이" : "호출 수 추이" }), h("span", { class: "chart-card__meta mono", text: store.analyticsRange.toUpperCase() })),
+    h("div", { class: "chart-card__head" }, h("h3", { class: "chart-card__title", text: store.analyticsMetric === "tokens" ? t("reports.trendTokens") : t("reports.trendCalls") }), h("span", { class: "chart-card__meta mono", text: store.analyticsRange.toUpperCase() })),
     buildReportChart(report.timeseries, store.analyticsMetric),
   );
   const breakdowns = h("div", { class: "breakdown-grid" }, buildModelBreakdown(report.byModel), buildAccountBreakdown(report.byAccount));

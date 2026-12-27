@@ -1,4 +1,5 @@
 import { h, iconButton, clear } from "./dom.js";
+import { t } from "./i18n.js";
 
 let activeDialog = null;
 let returnFocusEl = null;
@@ -64,7 +65,7 @@ export function openDrawer({ eyebrow = "", title, subtitle = null, bodyNodes = [
   const dialog = ensureDialog();
   returnFocusEl = trigger ?? document.activeElement;
   returnFocusSelector = typeof selector === "string" && selector.length > 0 ? selector : null;
-  const closeBtn = iconButton({ name: "x", label: "상세 패널 닫기", onClick: () => closeDrawer() });
+  const closeBtn = iconButton({ name: "x", label: t("common.closeInspector"), onClick: () => closeDrawer() });
   const header = h(
     "header",
     { class: "drawer__header" },

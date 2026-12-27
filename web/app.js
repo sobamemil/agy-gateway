@@ -5,6 +5,8 @@ import { store, actions, DEFAULT_SETTINGS } from "./state.js";
 import * as api from "./api.js";
 import { strategyShort, isStrategyMono } from "./format.js";
 import { initTheme, onThemeChange } from "./theme.js";
+import { initLocale, onLocaleChange, t } from "./i18n.js";
+import { applyStaticChromeTranslations } from "./i18n-dom.js";
 import { renderKpis } from "./render-kpi.js";
 import { renderAccounts } from "./render-accounts.js";
 import { renderReports } from "./render-reports.js";
@@ -17,12 +19,12 @@ import { applyAccountUpdate } from "./accounts-actions.js";
 
 const TAB_ORDER = ["accounts", "reports", "logs", "clients", "settings"];
 const TAB_HASH = { accounts: "#accounts", reports: "#reports", logs: "#logs", clients: "#clients", settings: "#settings" };
-const ACP_REASON_LABELS = new Map([
-  ["no_accounts", "등록된 계정 없음"],
-  ["no_eligible_accounts", "활성 계정 없음"],
-  ["all_exhausted", "계정 잔여량 소진"],
-  ["all_cooling_down", "모든 계정 쿨다운 중"],
-  ["all_at_capacity", "동시 요청 한도 도달"],
+const ACP_REASON_KEYS = new Map([
+  ["no_accounts", "acp.no_accounts"],
+  ["no_eligible_accounts", "acp.no_eligible_accounts"],
+  ["all_exhausted", "acp.all_exhausted"],
+  ["all_cooling_down", "acp.all_cooling_down"],
+  ["all_at_capacity", "acp.all_at_capacity"],
 ]);
 const POLL_LOG_LIMIT = 500;
 const OFFLINE_RETRY_MS = 10_000;
@@ -78,19 +80,24 @@ function renderGlobalBanner() {
   const slot = el("global-banner");
   if (!slot) return;
   if (store.globalError) {
-    clear(slot, buildBanner({ kind: "error", text: "게이트웨이에 연결할 수 없습니다. 이 Mac에서 게이트웨이가 실행 중인지 확인하세요.", actionLabel: "다시 연결", onAction: () => void boot() }));
+    clear(slot, buildBanner({ kind: "error", text: t("common.offlineBanner"), actionLabel: t("common.reconnect"), onAction: () => void boot() }));
   } else {
     clear(slot);
   }
 }
 
-function setOnline(online) {
-  store.online = online;
-  store.globalError = online === false;
+function updateLoopbackLabel() {
+  const online = store.online;
   const loopback = el("loopback");
   if (loopback) loopback.dataset.state = online === null ? "pending" : online ? "connected" : "disconnected";
   const label = el("loopback-label");
-  if (label) label.textContent = online === null ? "확인 중" : online ? "공식 CLI 직결" : "연결 끊김";
+  if (label) label.textContent = online === null ? t("chrome.checking") : online ? t("chrome.connected") : t("chrome.disconnected");
+}
+
+function setOnline(online) {
+  store.online = online;
+  store.globalError = online === false;
+  updateLoopbackLabel();
   renderGlobalBanner();
   renderHeader();
 }
@@ -106,22 +113,22 @@ function renderHeader() {
   if (strategy) {
     strategyValue.className = `strategy__value${isStrategyMono(strategy) ? " is-mono" : ""}`;
     strategyValue.textContent = strategyShort(strategy);
-    strategyButton.setAttribute("aria-label", `설정 열기, 현재 전략 ${strategyShort(strategy)}`);
+    strategyButton.setAttribute("aria-label", t("chrome.openSettingsWithStrategy", { strategy: strategyShort(strategy) }));
   } else {
     strategyValue.className = "strategy__value";
     clear(strategyValue, sk(64, 14));
-    strategyButton.setAttribute("aria-label", "설정 열기");
+    strategyButton.setAttribute("aria-label", t("chrome.openSettings"));
   }
   const busy = store.refreshBusy;
   refreshButton.disabled = !store.booted || busy || store.online === false;
   if (busy) {
     refreshButton.classList.add("is-busy");
     refreshButton.setAttribute("aria-busy", "true");
-    clear(refreshButton, spinner(), h("span", { class: "btn__label", text: "새로고침 중…" }));
+    clear(refreshButton, spinner(), h("span", { class: "btn__label", text: t("chrome.refreshing") }));
   } else {
     refreshButton.classList.remove("is-busy");
     refreshButton.removeAttribute("aria-busy");
-    clear(refreshButton, icon("refresh"), h("span", { class: "btn__label", text: "전체 새로고침" }));
+    clear(refreshButton, icon("refresh"), h("span", { class: "btn__label", text: t("chrome.refreshAll") }));
   }
   addButton.disabled = !store.booted;
 }
@@ -168,20 +175,20 @@ async function loadAnalyticsReport(range = store.analyticsRange) {
 }
 
 function formatProbeError(res) {
-  if (res.timedOut) return "응답 시간 초과";
-  if (res.status === 401) return "HTTP 401 · 인증 필요";
-  if (res.status === 403) return "HTTP 403 · 접근 거부";
-  return `HTTP ${res.status || "연결 실패"}`;
+  if (res.timedOut) return t("common.timeout");
+  if (res.status === 401) return t("common.http401");
+  if (res.status === 403) return t("common.http403");
+  return t("common.httpFail", { status: res.status || t("common.connectFailed") });
 }
 
 function describeAcpProbe(r) {
   if (!r.ok) return { ok: false, text: formatProbeError(r) };
   if (r.data?.ok === true && typeof r.data?.policy === "string") {
-    return { ok: true, text: `전략 ${strategyShort(r.data.policy)} · 응답 정상` };
+    return { ok: true, text: t("acp.probeOk", { strategy: strategyShort(r.data.policy) }) };
   }
   const reason = typeof r.data?.reason === "string" ? r.data.reason : "";
-  const reasonText = ACP_REASON_LABELS.get(reason) ?? "라우팅 불가";
-  return { ok: false, text: reasonText };
+  const reasonKey = ACP_REASON_KEYS.get(reason) ?? "acp.unroutable";
+  return { ok: false, text: t(reasonKey) };
 }
 
 async function measureCheck(label, fn, describe) {
@@ -192,7 +199,7 @@ async function measureCheck(label, fn, describe) {
     const detail = describe(res);
     return { label, ok: Boolean(detail.ok), detail: detail.text, latencyMs, status: res.status };
   } catch {
-    return { label, ok: false, detail: "요청 오류", latencyMs: Math.max(1, Math.round(performance.now() - start)), status: 0 };
+    return { label, ok: false, detail: t("common.unknownError"), latencyMs: Math.max(1, Math.round(performance.now() - start)), status: 0 };
   }
 }
 
@@ -204,19 +211,19 @@ async function runApiConnectionTest() {
     const checks = await Promise.all([
       measureCheck("GET /health", () => api.checkHealth(), (r) => ({
         ok: r.ok && r.data?.status === "ok",
-        text: r.ok ? `v${r.data?.version ?? "?"} · 정상 응답` : formatProbeError(r),
+        text: r.ok ? t("acp.healthOk", { version: r.data?.version ?? "?" }) : formatProbeError(r),
       })),
       measureCheck("GET /v1/models", () => api.getModels(), (r) => {
         const count = Array.isArray(r.data?.data) ? r.data.data.length : 0;
         if (r.ok && Array.isArray(r.data?.data)) store.models = r.data.data;
-        return { ok: r.ok && count > 0, text: r.ok ? `모델 ${count}개 확인됨` : formatProbeError(r) };
+        return { ok: r.ok && count > 0, text: r.ok ? t("acp.modelsOk", { count }) : formatProbeError(r) };
       }),
-      measureCheck("ACP 라우팅", () => api.probeAcpRoute(), describeAcpProbe),
+      measureCheck(t("acp.probeLabel"), () => api.probeAcpRoute(), describeAcpProbe),
     ]);
     trackAuthBatch(checks.slice(1).map((c) => ({ status: c.status, ok: c.status >= 200 && c.status < 300 })));
     store.apiTest = { state: "done", ranAt: new Date(), checks };
     const allOk = checks.every((item) => item.ok === true);
-    showToast(allOk ? "모든 연결 점검 항목을 통과했습니다." : "일부 연결 점검 항목에 실패했습니다.", allOk ? "success" : "error");
+    showToast(allOk ? t("acp.testAllOk") : t("acp.testSomeFail"), allOk ? "success" : "error");
   } finally {
     if (store.apiTest?.state === "running") {
       store.apiTest = { state: "done", ranAt: new Date(), checks: [] };
@@ -277,7 +284,7 @@ async function refreshAll() {
   if (failed.length === 0) {
     store.lastRefreshAt = new Date(); store.globalRefreshFailed = false; store.partialBanner = null;
     renderHeader(); renderKpis(); renderAccounts();
-    showToast("쿼터를 새로 갱신했습니다.", "success");
+    showToast(t("account.allRefreshed"), "success");
     return;
   }
   store.globalRefreshFailed = failed.length === results.length;
@@ -423,9 +430,27 @@ function bindTabs() {
   });
 }
 
+function rerenderActivePanel() {
+  if (store.activeTab === "accounts") renderAccounts();
+  else if (store.activeTab === "reports") renderReports();
+  else if (store.activeTab === "logs") renderLogs();
+  else if (store.activeTab === "clients") renderClients();
+  else if (store.activeTab === "settings") renderSettings();
+}
+
 function init() {
   initTheme();
+  initLocale();
+  applyStaticChromeTranslations();
   onThemeChange(() => { if (store.activeTab === "settings") renderSettings(); });
+  onLocaleChange(() => {
+    applyStaticChromeTranslations();
+    updateLoopbackLabel();
+    renderGlobalBanner();
+    renderHeader();
+    renderKpis();
+    rerenderActivePanel();
+  });
   actions.renderKpis = renderKpis;
   actions.renderAccounts = renderAccounts;
   actions.renderReports = renderReports;

@@ -11,6 +11,7 @@ import {
   maskProxy,
   statusPillKind,
 } from "./format.js";
+import { t } from "./i18n.js";
 
 const INELIGIBLE_STATUSES = new Set(["paused", "needs_login", "tos_error"]);
 const LIFECYCLE_LOG_STATUSES = new Set(["acp_started", "acp_ended", "acp_exit"]);
@@ -60,7 +61,7 @@ export function buildAccountVM(account, priorityIndex) {
     account,
     alias: account.alias,
     kind: account.mode === "host" ? "host" : "isolated",
-    kindLabel: account.mode === "host" ? "호스트 기본" : "격리 계정",
+    kindLabel: account.mode === "host" ? t("account.host") : t("account.isolated"),
     priorityIndex,
     status,
     statusPill: statusPillKind(status.key),
@@ -149,7 +150,7 @@ export function computeAccountsKpi(overview, accounts, accountsLoaded = Array.is
   const inactive = paused + unavailable;
   return {
     value: `${Math.max(0, total - inactive)} / ${total}`,
-    foot: total === 0 ? "연결된 계정 없음" : `일시정지 ${paused} · 사용 불가 ${unavailable}`,
+    foot: total === 0 ? t("kpi.noAccounts") : t("kpi.accountsFoot", { paused, unavailable }),
   };
 }
 
@@ -225,11 +226,11 @@ export function computeCallsKpi(logs, logsLoaded, overview) {
   }
   const rate = calls > 0 ? Math.round((successes / calls) * 100) : 0;
   const cachePct = computeCacheHitPct(logs, logsLoaded, overview, now);
-  let foot = "최근 24시간 · 호출 없음";
+  let foot = t("kpi.recentNoCalls");
   if (calls > 0) {
-    foot = `최근 24시간 · 성공률 ${rate}%`;
+    foot = t("kpi.recentSuccess", { rate });
     if (cachePct !== null) {
-      foot += ` · 캐시 적중 ${cachePct}%`;
+      foot += t("kpi.cacheHit", { pct: cachePct });
     }
   }
   return {
@@ -246,25 +247,27 @@ export function interfaceInfo(rawName) {
   if (name.startsWith("acp")) {
     return { key: "acp", label: "ACP" };
   }
-  return { key: "other", label: "기타" };
+  return { key: "other", label: t("logs.ifaceOther") };
 }
 
 export function logStatusInfo(log) {
   switch (log.status) {
     case "success":
-      return { key: "success", label: "성공", pill: "ok" };
+      return { key: "success", label: t("logs.statusSuccess"), pill: "ok" };
     case "error":
-      return log.httpStatus === 429 ? { key: "rate_limited", label: "한도 초과", pill: "warn" } : { key: "error", label: "실패", pill: "danger" };
+      return log.httpStatus === 429
+        ? { key: "rate_limited", label: t("logs.statusRateLimited"), pill: "warn" }
+        : { key: "error", label: t("logs.statusError"), pill: "danger" };
     case "cancelled":
-      return { key: "cancelled", label: "취소됨", pill: "pause" };
+      return { key: "cancelled", label: t("logs.statusCancelled"), pill: "pause" };
     case "acp_started":
-      return { key: "acp_started", label: "시작됨", pill: "login" };
+      return { key: "acp_started", label: t("logs.statusStarted"), pill: "login" };
     case "acp_ended":
-      return { key: "acp_ended", label: "종료됨", pill: "pause" };
+      return { key: "acp_ended", label: t("logs.statusEnded"), pill: "pause" };
     case "acp_exit":
-      return { key: "acp_exit", label: "종료", pill: "pause" };
+      return { key: "acp_exit", label: t("logs.statusExit"), pill: "pause" };
     default:
-      return { key: "unknown", label: "실패", pill: "danger" };
+      return { key: "unknown", label: t("logs.statusError"), pill: "danger" };
   }
 }
 
@@ -314,28 +317,36 @@ export function computeCallsSummaryKpi(logs, logsLoaded, overview, analytics24h)
     const calls = summary.totalRequests;
     const rate = Math.round(summary.successRatePct ?? 0);
     const cachePct = Math.round(summary.cacheHitRatePct ?? 0);
-    const foot = calls === 0 ? "호출 없음" : `성공률 ${rate}% · 캐시 재사용 ${cachePct}%`;
-    return { value: `${formatNumber(calls)}건`, foot };
+    const foot = calls === 0 ? t("kpi.noCalls") : t("kpi.callsFoot", { rate, pct: cachePct });
+    return { value: t("common.callsUnit", { value: formatNumber(calls) }), foot };
   }
   const legacy = computeCallsKpi(logs, logsLoaded, overview);
   const callsOnly = legacy.value.split("/")[0].trim();
-  const foot = legacy.foot.replace(/^최근 24시간 · /u, "").replace(/캐시 적중/u, "캐시 재사용");
-  return { value: `${callsOnly}건`, foot };
+  const cachePct = computeCacheHitPct(logs, logsLoaded, overview);
+  const hasCalls = callsOnly !== "0";
+  const rateMatch = legacy.foot.match(/(\d+)%/u);
+  const rate = rateMatch ? rateMatch[1] : "0";
+  const foot = !hasCalls
+    ? t("kpi.noCalls")
+    : cachePct !== null
+      ? t("kpi.callsFoot", { rate, pct: cachePct })
+      : t("kpi.callsFoot", { rate, pct: 0 });
+  return { value: t("common.callsUnit", { value: callsOnly }), foot };
 }
 
 export function computeSavingsKpi(analytics24h) {
   const summary = analytics24h?.summary;
   if (!summary || typeof summary.estimatedSavedUsd !== "number") {
-    return { value: "$0.00", foot: "호출 없음", empty: true };
+    return { value: "$0.00", foot: t("kpi.noCalls"), empty: true };
   }
   const calls = typeof summary.totalRequests === "number" ? summary.totalRequests : 0;
   if (calls === 0) {
-    return { value: "$0.00", foot: "호출 없음", empty: true };
+    return { value: "$0.00", foot: t("kpi.noCalls"), empty: true };
   }
   const tokens = typeof summary.totalTokens === "number" ? summary.totalTokens : 0;
   return {
     value: formatUsd(summary.estimatedSavedUsd),
-    foot: `${formatCompactNumber(tokens)} 토큰 · 참고 API 단가`,
+    foot: t("kpi.savingsFoot", { tokens: formatCompactNumber(tokens) }),
     empty: false,
   };
 }

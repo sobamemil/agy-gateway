@@ -1,28 +1,28 @@
 import { h } from "./dom.js";
 import { formatClock, formatCountdown, quotaTone } from "./format.js";
+import { t } from "./i18n.js";
 
 /**
  * Shared quota bar unit.
  * window: { pct: number|null, resetAt: string|null, disabled: boolean }
- * mutedText: "미지원" | "데이터 없음"
  */
 export function buildQuotaBar({ label, window, mutedText, stale = false, now = Date.now(), ariaPrefix = "" }) {
   const muted = !window || window.disabled || window.pct === null;
   const pct = muted ? null : window.pct;
   const tone = muted ? "muted" : quotaTone(pct);
   const isStale = stale && !muted;
-  const resetText = muted ? mutedText : isStale ? "업데이트 지연" : formatCountdown(window.resetAt, now);
+  const resetText = muted ? mutedText : isStale ? t("common.stale") : formatCountdown(window.resetAt, now);
   const valueText = muted ? "–" : `${pct}%`;
   const track = h(
     "div",
     {
       class: "quota__track",
       role: "progressbar",
-      "aria-label": `${ariaPrefix ? `${ariaPrefix} ` : ""}${label} 잔여량`,
+      "aria-label": t("quota.barAria", { prefix: ariaPrefix ? `${ariaPrefix}` : "", label }).trim(),
       "aria-valuemin": "0",
       "aria-valuemax": "100",
       "aria-valuenow": String(pct ?? 0),
-      "aria-valuetext": muted ? mutedText : `${pct}%, ${resetText}`,
+      "aria-valuetext": muted ? mutedText : t("quota.valueText", { pct, reset: resetText }),
     },
     h("span", { class: "quota__fill", "aria-hidden": "true", style: { width: `${pct ?? 0}%` } }),
   );
@@ -50,29 +50,31 @@ export function buildServiceBlock({ title, mark = null, bars, stale = false, now
 
 function emptyWindows(mutedText) {
   return [
-    { label: "5시간", window: null, mutedText },
-    { label: "주간", window: null, mutedText },
+    { label: t("quota.h5"), window: null, mutedText },
+    { label: t("quota.weekly"), window: null, mutedText },
   ];
 }
 
 /** Account-row quota area: Gemini block | divider | Claude 3P block. */
 export function buildAccountQuotas(vm, { stale = false, now = Date.now() } = {}) {
+  const unsupportedText = t("common.unsupported");
+  const noDataText = t("common.noData");
   const geminiBars = vm.hasQuota
     ? [
-        { label: "5시간", window: vm.gemini.h5, mutedText: "미지원", ariaPrefix: "Gemini" },
-        { label: "주간", window: vm.gemini.weekly, mutedText: "미지원", ariaPrefix: "Gemini" },
+        { label: t("quota.h5"), window: vm.gemini.h5, mutedText: unsupportedText, ariaPrefix: "Gemini" },
+        { label: t("quota.weekly"), window: vm.gemini.weekly, mutedText: unsupportedText, ariaPrefix: "Gemini" },
       ]
-    : emptyWindows("데이터 없음").map((bar) => ({ ...bar, ariaPrefix: "Gemini" }));
+    : emptyWindows(noDataText).map((bar) => ({ ...bar, ariaPrefix: "Gemini" }));
   const claude = vm.claude3p;
   const claudeSupported = Boolean(claude) && !claude.unsupported;
   const claudeBars = claudeSupported
     ? [
-        { label: "5시간", window: claude.h5, mutedText: "미지원", ariaPrefix: "Claude 3P" },
-        { label: "주간", window: claude.weekly, mutedText: "미지원", ariaPrefix: "Claude 3P" },
+        { label: t("quota.h5"), window: claude.h5, mutedText: unsupportedText, ariaPrefix: "Claude 3P" },
+        { label: t("quota.weekly"), window: claude.weekly, mutedText: unsupportedText, ariaPrefix: "Claude 3P" },
       ]
     : vm.hasQuota
-      ? emptyWindows("미지원").map((bar) => ({ ...bar, ariaPrefix: "Claude 3P" }))
-      : emptyWindows("데이터 없음").map((bar) => ({ ...bar, ariaPrefix: "Claude 3P" }));
+      ? emptyWindows(unsupportedText).map((bar) => ({ ...bar, ariaPrefix: "Claude 3P" }))
+      : emptyWindows(noDataText).map((bar) => ({ ...bar, ariaPrefix: "Claude 3P" }));
   return h(
     "div",
     { class: "quotas" },
@@ -80,7 +82,7 @@ export function buildAccountQuotas(vm, { stale = false, now = Date.now() } = {})
     h("div", { class: "quotas__divider", "aria-hidden": "true" }),
     buildServiceBlock({
       title: "Claude 3P",
-      mark: vm.hasQuota && claude && claude.unsupported ? "미지원" : null,
+      mark: vm.hasQuota && claude && claude.unsupported ? unsupportedText : null,
       bars: claudeBars,
       stale,
       now,
@@ -91,6 +93,8 @@ export function buildAccountQuotas(vm, { stale = false, now = Date.now() } = {})
 /** Quota preview panel for add-account step 3. quota may be null (missing snapshot). */
 export function buildQuotaPreview({ quota, stale = false, now = Date.now(), captionNote = null, time = new Date() }) {
   const hasQuota = Boolean(quota && typeof quota === "object");
+  const unsupportedText = t("common.unsupported");
+  const noDataText = t("common.noData");
   const windowOf = (key) => {
     const raw = hasQuota ? quota[key] : null;
     if (!raw || typeof raw !== "object") {
@@ -106,19 +110,19 @@ export function buildQuotaPreview({ quota, stale = false, now = Date.now(), capt
   const unsupported3p = hasQuota && Boolean(third5h?.disabled && thirdWeekly?.disabled);
   const geminiBars = hasQuota
     ? [
-        { label: "5시간", window: gemini5h, mutedText: "미지원", ariaPrefix: "Gemini" },
-        { label: "주간", window: geminiWeekly, mutedText: "미지원", ariaPrefix: "Gemini" },
+        { label: t("quota.h5"), window: gemini5h, mutedText: unsupportedText, ariaPrefix: "Gemini" },
+        { label: t("quota.weekly"), window: geminiWeekly, mutedText: unsupportedText, ariaPrefix: "Gemini" },
       ]
-    : emptyWindows("데이터 없음").map((bar) => ({ ...bar, ariaPrefix: "Gemini" }));
+    : emptyWindows(noDataText).map((bar) => ({ ...bar, ariaPrefix: "Gemini" }));
   const claudeBars = hasQuota && !unsupported3p
     ? [
-        { label: "5시간", window: third5h, mutedText: "미지원", ariaPrefix: "Claude 3P" },
-        { label: "주간", window: thirdWeekly, mutedText: "미지원", ariaPrefix: "Claude 3P" },
+        { label: t("quota.h5"), window: third5h, mutedText: unsupportedText, ariaPrefix: "Claude 3P" },
+        { label: t("quota.weekly"), window: thirdWeekly, mutedText: unsupportedText, ariaPrefix: "Claude 3P" },
       ]
     : hasQuota
-      ? emptyWindows("미지원").map((bar) => ({ ...bar, ariaPrefix: "Claude 3P" }))
-      : emptyWindows("데이터 없음").map((bar) => ({ ...bar, ariaPrefix: "Claude 3P" }));
-  const captionLeft = h("span", {}, h("span", { text: "방금 확인한 쿼터" }), captionNote ? h("span", { class: "quota-preview__ok", text: ` · ${captionNote}` }) : null);
+      ? emptyWindows(unsupportedText).map((bar) => ({ ...bar, ariaPrefix: "Claude 3P" }))
+      : emptyWindows(noDataText).map((bar) => ({ ...bar, ariaPrefix: "Claude 3P" }));
+  const captionLeft = h("span", {}, h("span", { text: t("quota.justFetched") }), captionNote ? h("span", { class: "quota-preview__ok", text: ` · ${captionNote}` }) : null);
   return h(
     "div",
     { class: "quota-preview" },
@@ -128,7 +132,7 @@ export function buildQuotaPreview({ quota, stale = false, now = Date.now(), capt
       { class: "quotas" },
       buildServiceBlock({ title: "Gemini", bars: geminiBars, stale, now }),
       h("div", { class: "quotas__divider", "aria-hidden": "true" }),
-      buildServiceBlock({ title: "Claude 3P", mark: unsupported3p ? "미지원" : null, bars: claudeBars, stale, now }),
+      buildServiceBlock({ title: "Claude 3P", mark: unsupported3p ? unsupportedText : null, bars: claudeBars, stale, now }),
     ),
   );
 }

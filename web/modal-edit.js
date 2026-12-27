@@ -3,9 +3,7 @@ import { createModalLayer } from "./modal.js";
 import { proxyHostPort, validateAliasInput, validateProxyInput } from "./format.js";
 import * as api from "./api.js";
 import { store, actions } from "./state.js";
-
-const PROXY_ERROR = "올바른 프록시 주소를 입력하세요. 예: http://host:port";
-const ALIAS_TAKEN = "이미 사용 중인 표시 이름입니다. 다른 이름을 입력하세요.";
+import { t } from "./i18n.js";
 
 function fieldBlock({ id, label, control, helper, errorText }) {
   const errorNode = h("div", { class: "field__error", id: `${id}-error`, text: errorText, hidden: !errorText });
@@ -29,14 +27,12 @@ function setFieldError(input, errorNode, message) {
 
 function buildEditDialog(vm) {
   const aliasInput = h("input", { class: "input", id: "edit-alias", type: "text", value: vm.alias, maxlength: "40", autocomplete: "off", spellcheck: "false" });
-  const proxyInput = h("input", { class: "input", id: "edit-proxy", type: "text", placeholder: vm.proxyLabel ? "변경하려면 새 주소 입력" : "설정 안 됨", autocomplete: "off", spellcheck: "false" });
-  const aliasField = fieldBlock({ id: "edit-alias", label: "표시 이름", control: aliasInput, helper: "목록과 호출 로그에 표시됩니다.", errorText: "" });
-  const proxyHelper = vm.proxyLabel
-    ? "변경하려면 새 주소를 입력하세요. 비워 두면 현재 프록시를 유지합니다. http, https, socks5, socks5h를 지원합니다."
-    : "비워 두면 직접 연결로 사용합니다. http, https, socks5, socks5h를 지원합니다.";
+  const proxyInput = h("input", { class: "input", id: "edit-proxy", type: "text", placeholder: vm.proxyLabel ? t("edit.proxyPlaceholderSet") : t("edit.proxyPlaceholderUnset"), autocomplete: "off", spellcheck: "false" });
+  const aliasField = fieldBlock({ id: "edit-alias", label: t("edit.aliasLabel"), control: aliasInput, helper: t("edit.aliasHelper"), errorText: "" });
+  const proxyHelper = vm.proxyLabel ? t("edit.proxyHelperSet") : t("edit.proxyHelperUnset");
   const proxyField = fieldBlock({
     id: "edit-proxy",
-    label: "HTTPS 프록시 (선택)",
+    label: t("edit.proxyLabel"),
     control: proxyInput,
     helper: proxyHelper,
     errorText: "",
@@ -50,21 +46,21 @@ function buildEditDialog(vm) {
         { class: "check-row", for: "edit-proxy-clear" },
         proxyClear,
         h("span", { class: "check-row__mark", "aria-hidden": "true" }),
-        h("span", { class: "check-row__text", text: "프록시 해제(직접 연결로 전환)" }),
+        h("span", { class: "check-row__text", text: t("edit.proxyClear") }),
       )
     : null;
   const bannerSlot = h("div", { class: "modal__banner", hidden: true });
   const body = h("div", { class: "modal__body" }, aliasField.wrap, proxyField.wrap, proxyClearRow);
   if (vm.proxyLabel) {
-    const masked = proxyHostPort(vm.account.proxyUrl) ?? "설정됨";
-    const current = h("div", { class: "field__helper", style: { marginTop: "0", marginBottom: "8px" }, text: `현재 프록시 · ${masked}` });
+    const masked = proxyHostPort(vm.account.proxyUrl) ?? t("edit.proxyConfigured");
+    const current = h("div", { class: "field__helper", style: { marginTop: "0", marginBottom: "8px" }, text: t("edit.proxyCurrent", { masked }) });
     body.insertBefore(current, proxyField.wrap);
   }
-  const closeButton = iconButton({ name: "x", label: "닫기", onClick: () => apiRefs.cancel() });
-  const cancelButton = makeButton({ variant: "ghost", label: "취소", onClick: () => apiRefs.cancel() });
-  const saveButton = makeButton({ variant: "primary", label: "저장" });
+  const closeButton = iconButton({ name: "x", label: t("common.close"), onClick: () => apiRefs.cancel() });
+  const cancelButton = makeButton({ variant: "ghost", label: t("common.cancel"), onClick: () => apiRefs.cancel() });
+  const saveButton = makeButton({ variant: "primary", label: t("common.save") });
   saveButton.type = "submit";
-  const header = h("div", { class: "modal__header" }, h("div", { class: "modal__top" }, h("span", { class: "modal__eyebrow", text: "계정 설정" }), closeButton), h("h2", { class: "modal__title", id: "edit-account-title", text: vm.alias }));
+  const header = h("div", { class: "modal__header" }, h("div", { class: "modal__top" }, h("span", { class: "modal__eyebrow", text: t("edit.titleEyebrow") }), closeButton), h("h2", { class: "modal__title", id: "edit-account-title", text: vm.alias }));
   const footer = h("div", { class: "modal__footer" }, cancelButton, saveButton);
   body.append(bannerSlot);
   const apiRefs = { cancel() {} };
@@ -82,7 +78,7 @@ async function submitEdit(layer, vm, refs, status, ui) {
   const proxyUnchanged = proxyRaw.length === 0 || proxyRaw === currentProxy || proxyRaw.includes("[REDACTED]");
   const proxyResult = proxyCleared ? { ok: true, value: null } : validateProxyInput(proxyUnchanged ? "" : proxyRaw);
   setFieldError(refs.aliasInput, refs.aliasField.errorNode, aliasResult.ok ? "" : aliasResult.message);
-  setFieldError(refs.proxyInput, refs.proxyField.errorNode, proxyResult.ok || proxyCleared ? "" : PROXY_ERROR);
+  setFieldError(refs.proxyInput, refs.proxyField.errorNode, proxyResult.ok || proxyCleared ? "" : t("proxy.error"));
   if (!aliasResult.ok) {
     refs.aliasInput.focus();
     return;
@@ -108,10 +104,10 @@ async function submitEdit(layer, vm, refs, status, ui) {
   }
   ui.setSaving(false);
   if (result.data.code === "alias_taken" || result.data.code === "invalid_alias") {
-    setFieldError(refs.aliasInput, refs.aliasField.errorNode, ALIAS_TAKEN);
+    setFieldError(refs.aliasInput, refs.aliasField.errorNode, t("alias.taken"));
     refs.aliasInput.focus();
   } else if (result.data.code === "invalid_proxy") {
-    setFieldError(refs.proxyInput, refs.proxyField.errorNode, PROXY_ERROR);
+    setFieldError(refs.proxyInput, refs.proxyField.errorNode, t("proxy.error"));
     refs.proxyInput.focus();
   } else {
     status.serverError = true;
@@ -128,7 +124,7 @@ export function openEditDialog(vm) {
   const ui = {
     refreshBanner() {
       refs.bannerSlot.hidden = !status.serverError;
-      clear(refs.bannerSlot, status.serverError ? buildBanner({ kind: "error", text: "계정 설정을 저장하지 못했습니다. 다시 시도해 주세요." }) : []);
+      clear(refs.bannerSlot, status.serverError ? buildBanner({ kind: "error", text: t("edit.saveError") }) : []);
     },
     cancel() {
       if (!status.saving) {
@@ -144,7 +140,7 @@ export function openEditDialog(vm) {
       }
       refs.cancelButton.disabled = next;
       refs.closeButton.disabled = next;
-      setBusy(refs.saveButton, next, "저장 중…", null, "저장");
+      setBusy(refs.saveButton, next, t("common.saving"), null, t("common.save"));
       if (!next) {
         refs.saveButton.disabled = false;
       }
@@ -171,11 +167,11 @@ export function openDeleteDialog(vm) {
   const layer = createModalLayer({ labelledBy: "delete-account-title", widthClass: "modal--sm" });
   let deleting = false;
   const bannerSlot = h("div", { class: "modal__banner", hidden: true });
-  const closeButton = iconButton({ name: "x", label: "닫기", onClick: () => cancel() });
-  const cancelButton = makeButton({ variant: "ghost", label: "취소", onClick: () => cancel() });
-  const deleteButton = makeButton({ variant: "danger", label: "계정 삭제", onClick: () => void confirmDelete() });
-  const header = h("div", { class: "modal__header" }, h("div", { class: "modal__top" }, h("span", { class: "modal__eyebrow", text: "계정 삭제" }), closeButton), h("h2", { class: "modal__title", id: "delete-account-title", text: `${vm.alias} 계정을 삭제할까요?` }));
-  const body = h("div", { class: "modal__body" }, h("p", { class: "modal__intro", style: { marginBottom: "0" }, text: "이 계정의 로그인 정보와 쿠키가 이 Mac에서 제거됩니다. 호출 기록은 유지됩니다." }), bannerSlot);
+  const closeButton = iconButton({ name: "x", label: t("common.close"), onClick: () => cancel() });
+  const cancelButton = makeButton({ variant: "ghost", label: t("common.cancel"), onClick: () => cancel() });
+  const deleteButton = makeButton({ variant: "danger", label: t("delete.confirm"), onClick: () => void confirmDelete() });
+  const header = h("div", { class: "modal__header" }, h("div", { class: "modal__top" }, h("span", { class: "modal__eyebrow", text: t("delete.eyebrow") }), closeButton), h("h2", { class: "modal__title", id: "delete-account-title", text: t("delete.title", { alias: vm.alias }) }));
+  const body = h("div", { class: "modal__body" }, h("p", { class: "modal__intro", style: { marginBottom: "0" }, text: t("delete.body") }), bannerSlot);
   const footer = h("div", { class: "modal__footer" }, cancelButton, deleteButton);
 
   function cancel() {
@@ -186,7 +182,7 @@ export function openDeleteDialog(vm) {
 
   function showError(show) {
     bannerSlot.hidden = !show;
-    clear(bannerSlot, show ? buildBanner({ kind: "error", text: "계정을 삭제하지 못했습니다. 다시 시도해 주세요." }) : []);
+    clear(bannerSlot, show ? buildBanner({ kind: "error", text: t("delete.error") }) : []);
   }
 
   async function confirmDelete() {
@@ -197,7 +193,7 @@ export function openDeleteDialog(vm) {
     showError(false);
     cancelButton.disabled = true;
     closeButton.disabled = true;
-    setBusy(deleteButton, true, "삭제 중…", null, "계정 삭제");
+    setBusy(deleteButton, true, t("common.deleting"), null, t("delete.confirm"));
     const result = await api.deleteAccount(vm.account.id);
     if (result.ok) {
       layer.destroy();
@@ -208,7 +204,7 @@ export function openDeleteDialog(vm) {
     deleting = false;
     cancelButton.disabled = false;
     closeButton.disabled = false;
-    setBusy(deleteButton, false, "삭제 중…", null, "계정 삭제");
+    setBusy(deleteButton, false, t("common.deleting"), null, t("delete.confirm"));
     showError(true);
   }
 

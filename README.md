@@ -1,50 +1,101 @@
+<div align="center">
+
+<img src="web/favicon.svg" width="56" alt="agy-gateway">
+
 # agy-gateway
 
-Local multi-account gateway and ACP multiplexer for the official agy CLI. It serves OpenAI-compatible `/v1` endpoints on loopback, routes requests across isolated agy accounts by quota state, pins multi-turn conversations to the same account, and provides a local telemetry console with light and dark themes.
+**Local multi-account gateway and ACP multiplexer for the official `agy` CLI.**
 
-![AGY Gateway Dashboard](docs/screenshots/dashboard.png)
+Auto Quota Routing • Multi-Turn Sticky Cache • OpenAI `/v1` & ACP • Dual-Theme EN/KO Console
 
-## Architecture
+![Node >=24.0.0](https://img.shields.io/badge/Node-%3E%3D24.0.0-339933?style=flat-square&logo=node.js&logoColor=white)
+![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6?style=flat-square&logo=typescript&logoColor=white)
+![Zero Runtime Deps](https://img.shields.io/badge/runtime%20deps-0-111827?style=flat-square)
+![Version 0.4.0](https://img.shields.io/badge/version-0.4.0-2563EB?style=flat-square)
+![MIT License](https://img.shields.io/badge/license-MIT-6B7280?style=flat-square)
 
-```text
-OpenAI clients (curl, SDKs)        ACP clients (agy-gateway-acp)
-            |                                   |
-            +---------------+-------------------+
-                            v
-               agy-gateway loopback daemon
-               (127.0.0.1:2466, SQLite state)
-                  |                       |
-                  v                       v
-        isolated agy CLI homes       local web console
-        (~/.agy-gateway/accounts)    (http://127.0.0.1:2466)
-```
+</div>
+
+## Console Showcase
+
+<table>
+  <tr>
+    <td colspan="3" align="center">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dashboard-dark.png">
+        <img src="docs/screenshots/dashboard-light.png" alt="agy-gateway Dashboard">
+      </picture>
+      <br><sub><strong>Dashboard</strong> · Quota pool, 24h traffic sparkbars, and account cards</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="33%" align="center">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/reports-dark.png">
+        <img src="docs/screenshots/reports-light.png" alt="agy-gateway Reports">
+      </picture>
+      <br><sub><strong>Reports</strong> · Trends, model share, and account rows</sub>
+    </td>
+    <td width="33%" align="center">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/logs-dark.png">
+        <img src="docs/screenshots/logs-light.png" alt="agy-gateway Request Logs">
+      </picture>
+      <br><sub><strong>Request Logs</strong> · Search, filters, and redacted detail drawer</sub>
+    </td>
+    <td width="33%" align="center">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/clients-dark.png">
+        <img src="docs/screenshots/clients-light.png" alt="agy-gateway API and Clients">
+      </picture>
+      <br><sub><strong>API &amp; Clients</strong> · Live probe checks and SDK snippets</sub>
+    </td>
+  </tr>
+</table>
+
+**Quick path:** Install on Node 24+ → link your host `agy` login or add isolated accounts → point any OpenAI `/v1` client or `agy-gateway-acp` at `http://127.0.0.1:2466`.
 
 ## Features
 
-- Quota-aware multi-account routing defaulting to `auto` (adaptive affinity, expiring-window drain, and concurrency-balanced headroom), with manual `fill_first`, `reset_drain`, and `highest_remaining` policies.
-- OpenAI-compatible `POST /v1/chat/completions` and `GET /v1/models`, with streaming SSE and non-streaming responses.
-- Multi-turn sticky conversation cache bridge. Continuation turns reuse the pinned account and agy conversation id when the message prefix matches byte for byte.
-- Isolated-account warm `agy server` reuse with idle shutdown. Host-mode accounts are never started or stopped by the warm manager.
-- Sleep-aware SSE idle watchdog. Host sleep and clock jumps rebase the silence timer instead of aborting the stream.
-- `agy-gateway-acp` multiplexer. Selects an account through the daemon and launches `agy --no-server acp` with that account's isolated HOME.
-- Analytics and cost-savings API (`GET /api/analytics?range=24h|7d|30d`) with SQLite-backed log storage with TypeScript analytics aggregation, reference public API USD-per-1M-token estimates (explicitly labelled as estimates, not actual billing), P50/P95 latency percentiles, model share breakdowns, and per-account performance rows.
-- Self-contained local web console with zero external CDN or font dependencies:
-  - Dual Light/Dark/System theme (`light-dark()` CSS tokens with cross-tab `storage` sync and FOUC prevention, configured in the `설정` tab).
-  - 2-column account dashboard with live 24-hour SVG traffic sparkbars, per-account telemetry footers, and a native `<dialog>` Account Inspector drawer.
-  - Reports tab with `24h` / `7d` / `30d` range selection, request and token SVG charts with hover readouts, model share bar, and account breakdown tables.
-  - Request log explorer with live text search, segmented interface filters, container-responsive sticky table, and a native `<dialog>` Request Detail drawer.
-  - API integration hub with active model chips, auth status badge, and a one-click live connection tester (`GET /health`, `GET /v1/models`, and ACP route probe) measuring response latency in milliseconds.
-- Automatic failover across eligible accounts on transient errors (including DNS, dial, and TLS wake drops), up to 2 hops. Transient `agy login --status` transport failures preserve existing account status instead of flagging accounts as `needs_login`.
-- Secret redaction for OAuth codes, bearer tokens, labelled secrets, URL query credentials, and proxy userinfo in logs, errors, and API responses.
+<table>
+  <tr>
+    <td width="50%">
+      <strong>Quota-Aware Auto Routing</strong><br>
+      Defaults to <code>auto</code> with sticky affinity, expiring-window drain, and concurrency headroom balancing.
+    </td>
+    <td width="50%">
+      <strong>OpenAI <code>/v1</code> &amp; Streaming SSE</strong><br>
+      Serves <code>GET /v1/models</code> and <code>POST /v1/chat/completions</code> with sleep-aware idle watchdog recovery.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <strong>Multi-Turn Sticky Cache Bridge</strong><br>
+      Pins continuation turns to the same account and conversation ID when message prefixes match exactly.
+    </td>
+    <td width="50%">
+      <strong>Isolated Homes &amp; Warm Reuse</strong><br>
+      Separates XDG state per account and keeps idle isolated <code>agy server</code> processes warm for 15 minutes.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <strong><code>agy-gateway-acp</code> Multiplexer</strong><br>
+      Reserves an eligible account atomically through the daemon and runs <code>agy --no-server acp</code> with optional proxy support.
+    </td>
+    <td width="50%">
+      <strong>Bilingual Dual-Theme Console</strong><br>
+      Zero-dependency English and Korean UI with <code>light-dark()</code> System/Light/Dark themes and cross-tab sync.
+    </td>
+  </tr>
+</table>
 
-![AGY Gateway Reports](docs/screenshots/reports.png)
+## Quick Start
 
-## Requirements
+**Requirements**
 
-- Node.js >= 24.0.0
-- Official `agy` CLI at a well-known location (`/opt/homebrew/bin/agy`, `/usr/local/bin/agy`, `~/.antigravity/antigravity/bin/agy`, `~/.local/bin/agy`) or on `PATH`, or an explicit `AGY_BIN`
-
-## Installation and Quick Start
+- Node.js `>=24.0.0` (uses built-in `node:sqlite`, zero runtime npm dependencies)
+- Official `agy` CLI installed at `/opt/homebrew/bin/agy`, `/usr/local/bin/agy`, `~/.antigravity/antigravity/bin/agy`, `~/.local/bin/agy`, on `PATH`, or specified via `AGY_BIN`
 
 ```bash
 git clone https://github.com/sobamemil/agy-gateway.git
@@ -54,140 +105,214 @@ npm run build
 npm start
 ```
 
-The daemon listens on `http://127.0.0.1:2466`. Open that address for the web console and add an account. The console can import the existing host agy login as a `host` account or run a browserless login flow that creates an isolated account home under `~/.agy-gateway/accounts`.
+Verify the loopback daemon and open the web console at `http://127.0.0.1:2466`:
 
-Additional scripts:
+```bash
+curl http://127.0.0.1:2466/health
+```
+
+Development scripts:
 
 ```bash
 npm run typecheck   # tsc --noEmit
 npm test            # tsc, then node --test dist/test/*.test.js
 ```
 
-ACP multiplexer invocation after `npm run build`:
+## Client Setup
 
-```bash
-node dist/acp/cli.js --bucket gemini
-# or through the package bin
-agy-gateway-acp --bucket 3p
-```
-
-## Configuration
-
-Server environment variables (`src/server/main.ts`, `src/cli/agy-runner.ts`, `src/cli/agy-env.ts`):
-
-| Variable | Default | Description |
+| Client | Target | Notes |
 | --- | --- | --- |
-| `AGY_GATEWAY_PORT` | `2466` | Listen port, integer 0 to 65535. `0` selects an ephemeral port |
-| `AGY_GATEWAY_HOST` | `127.0.0.1` | Bind host. Non-loopback hosts are rejected unless `AGY_GATEWAY_ALLOW_NON_LOOPBACK=1` |
-| `AGY_GATEWAY_ALLOW_NON_LOOPBACK` | unset | Set to `1` to permit a non-loopback bind. Requires `AGY_GATEWAY_AUTH_TOKEN` |
-| `AGY_GATEWAY_AUTH_TOKEN` | unset | Optional bearer token for `/api/*` and `/v1/*`. Required for non-loopback binds |
-| `AGY_GATEWAY_HOME` | `~/.agy-gateway` | Gateway state directory and root for isolated account homes |
-| `AGY_GATEWAY_DB_PATH` | `~/.agy-gateway/state.db` | SQLite state database path |
-| `AGY_GATEWAY_REQUEST_TIMEOUT_MS` | `300000` | Timeout for one `agy` print request |
-| `AGY_BIN` | auto-detected | Explicit path to the `agy` binary |
+| OpenAI REST / `curl` | `http://127.0.0.1:2466/v1/chat/completions` | Supports `stream: true` SSE and `reasoning_effort` |
+| OpenAI Python SDK | `base_url="http://127.0.0.1:2466/v1"` | Placeholder key works on loopback when auth token is unset |
+| OpenCode | `@ai-sdk/openai-compatible` provider | Copy ready config from the **API & Clients** tab |
+| ACP clients | `agy-gateway-acp --bucket auto\|gemini\|3p` | Forwards trailing args to `agy --no-server acp` |
 
-ACP CLI environment variables (`src/acp/cli.ts`, `src/acp/daemon-client.ts`):
-
-| Variable | Default | Description |
-| --- | --- | --- |
-| `AGY_GATEWAY_URL` | `http://127.0.0.1:<AGY_GATEWAY_PORT or 2466>` | Daemon base URL for account selection and lifecycle events. Plain HTTP with a bearer token is allowed only for loopback hosts |
-| `AGY_GATEWAY_PORT` | `2466` | Derives the default gateway URL when `AGY_GATEWAY_URL` is unset |
-| `AGY_GATEWAY_AUTH_TOKEN` | unset | Bearer token sent to the daemon. Whitespace and control characters are rejected |
-| `AGY_GATEWAY_HOME` | `~/.agy-gateway` | Used with `AGY_GATEWAY_DB_PATH` to locate `state.db` for proxy lookup |
-| `AGY_GATEWAY_DB_PATH` | `$AGY_GATEWAY_HOME/state.db` | SQLite path used to load a configured account proxy URL before launch |
-| `AGY_BIN` | auto-detected | Explicit path to the `agy` binary |
-
-Runtime settings persisted in SQLite and editable from the console or `PATCH /api/settings`:
-
-| Setting | Default | Allowed values | Description |
-| --- | --- | --- | --- |
-| `strategy` | `auto` | `auto`, `fill_first`, `reset_drain`, `highest_remaining` | Account selection policy. `auto` preserves sticky affinity, drains 5-hour windows within 60 minutes or weekly windows within 12 hours, then balances headroom, free concurrency slots, and an upcoming-reset bonus up to 15 points |
-| `reservePct` | `10` | 0 to 100 | Quota reserve floor in percent |
-| `maxConcurrentPerAccount` | `2` | 1 to 20 | Concurrent request cap per account |
-| `defaultCooldownMin` | `15` | 1 to 1440 | Base cooldown after rate-limit errors, doubling up to 60 minutes |
-| `usagePollIntervalSec` | `300` | 5 to 3600 | Quota polling interval |
-| `preferEarlierReset` | `true` | boolean | `fill_first` tie-break favoring the earlier quota reset |
-| `stickyCacheEnabled` | `true` | boolean | Enable multi-turn conversation pinning |
-| `stickyCacheTtlMin` | `30` | 5 to 240 | Sticky entry TTL in minutes |
-| `warmServerEnabled` | `true` | boolean | Reuse a warm `agy server` for isolated accounts |
-| `streamIdleTimeoutSec` | `180` | 30 to 1800 | Idle watchdog timeout while streaming |
-
-Fixed limits: max failover hops `2`, sticky cache capacity `500` entries, warm server idle timeout `900000` ms (15 minutes), print watchdog tick `1000` ms.
-
-Model catalog (`GET /v1/models`):
-
-| Model ID | agy bucket |
-| --- | --- |
-| `gemini-4-neon` | `gemini` |
-| `gemini-4-carbon` | `gemini` |
-| `gemini-4-hydrogen` | `gemini` |
-| `gemini-helium` | `gemini` |
-| `claude-opus-5-5` | `3p` |
-| `claude-sonnet-5-5` | `3p` |
-
-A catalog model ID may carry an effort suffix (`none`, `low`, `medium`, `high`, `xhigh`, `max`), for example `gemini-4-neon-high`. The explicit `reasoning_effort` body field (or `reasoningEffort` / `effort`) takes precedence over the suffix.
-
-## API and Client Usage
-
-### Endpoints
-
-- `GET /health` returns service status, name, version, and uptime.
-- `GET /v1/models` lists the model catalog with `agy_bucket`.
-- `POST /v1/chat/completions` accepts `model`, `messages`, optional `stream`, and optional `reasoning_effort`. Set `stream` to `true` for `text/event-stream` chunks ending with `data: [DONE]`.
-- `GET /api/overview` includes `authEnabled`, `modelsCount`, account counts, active requests, and today's totals.
-- `GET /api/analytics?range=24h|7d|30d` returns summary metrics, time-series buckets, model share breakdowns, per-account performance rows, and reference API pricing estimates.
-- `GET /api/logs` (limit up to 500), `GET`, `PATCH`, and `PUT /api/settings`.
-- Account management: `GET /api/accounts`, `POST /api/accounts/import-host`, `POST /api/accounts/login/start`, `POST /api/accounts/login/:sessionId/code`, `POST /api/accounts/login/:sessionId/cancel`, `GET`, `PATCH`, `PUT`, and `DELETE /api/accounts/:id`, `PUT` and `POST /api/accounts/reorder`, `POST /api/accounts/:id/refresh`, and `POST /api/accounts/refresh-all`.
-- Router internals: `GET` and `POST /api/router/select`, `POST /api/events/acp`.
-- Optional conversation pinning headers on `/v1/chat/completions`: `X-Session-Id` or `prompt_cache_key`.
-
-### Health check
-
-```bash
-curl http://127.0.0.1:2466/health
-```
-
-### Analytics report
-
-```bash
-curl "http://127.0.0.1:2466/api/analytics?range=24h"
-```
-
-### Chat completion
+### `curl`
 
 ```bash
 curl http://127.0.0.1:2466/v1/chat/completions \
-  -H 'Content-Type: application/json' \
-  -d '{"model":"gemini-helium","messages":[{"role":"system","content":"Answer in one short sentence."},{"role":"user","content":"What does the gateway bind to by default?"}]}'
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "gemini-helium",
+    "messages": [{"role": "user", "content": "What does the gateway bind to by default?"}]
+  }'
 ```
 
-### ACP multiplexer
+Pass `X-Session-Id` or `prompt_cache_key` to explicitly pin a conversation thread across turns.
+
+### OpenAI Python SDK
+
+```python
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="http://127.0.0.1:2466/v1",
+    api_key="agy-local",
+)
+res = client.chat.completions.create(
+    model="gemini-4-neon",
+    messages=[{"role": "user", "content": "Hello"}],
+)
+print(res.choices[0].message.content)
+```
+
+### OpenCode (`opencode.json`)
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "provider": {
+    "agy": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "AGY Gateway",
+      "options": {
+        "baseURL": "http://127.0.0.1:2466/v1",
+        "apiKey": "agy-local"
+      },
+      "models": {
+        "gemini-4-neon": { "name": "Gemini 4 Neon" }
+      }
+    }
+  }
+}
+```
+
+### ACP Multiplexer (`agy-gateway-acp`)
 
 ```bash
-agy-gateway-acp --bucket auto|gemini|3p [extra agy acp args...]
+agy-gateway-acp --bucket auto
+agy-gateway-acp --bucket gemini
+agy-gateway-acp --bucket 3p --verbose
 agy-gateway-acp --help
 agy-gateway-acp --version
 ```
 
-`--bucket` defaults to `auto`. The wrapper requests an atomic account reservation from the daemon, optionally loads a configured proxy URL from SQLite, and launches `agy --no-server acp` with the selected account's isolated HOME and XDG directories. Extra arguments after the wrapper flags are forwarded to `agy acp`. On daemon errors, redirects, timeouts, or unconfirmed reservations the wrapper fails closed.
+`--bucket` defaults to `auto`. The wrapper reserves an account from the daemon, checks local SQLite for an optional proxy URL, strips inherited gateway and secret variables, and launches `agy --no-server acp` with that account's isolated `HOME` and XDG directories. It fails closed on daemon errors, redirects, timeouts, or unconfirmed reservations.
 
-### Web console
+## Architecture
 
-`http://127.0.0.1:2466` serves the local console across five tabs: dashboard, reports, request logs, API integration, and settings.
+```text
+OpenAI clients (curl, SDKs, OpenCode)       ACP clients (agy-gateway-acp)
+                  |                                       |
+                  +-------------------+-------------------+
+                                      v
+                        agy-gateway loopback daemon
+                      (127.0.0.1:2466, SQLite state)
+                            |                 |
+                            v                 v
+                isolated agy CLI homes    local web console
+               (`~/.agy-gateway/accounts`) (EN/KO, light/dark)
+```
+
+## Configuration & Reference
+
+### Core Server Environment Variables
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `AGY_GATEWAY_PORT` | `2466` | Listen port (`0` to `65535`). `0` picks an ephemeral port |
+| `AGY_GATEWAY_HOST` | `127.0.0.1` | Bind address. Non-loopback requires explicit override and token |
+| `AGY_GATEWAY_ALLOW_NON_LOOPBACK` | unset | Set to `1` to allow non-loopback binds (requires `AGY_GATEWAY_AUTH_TOKEN`) |
+| `AGY_GATEWAY_AUTH_TOKEN` | unset | Optional bearer token for `/api/*` and `/v1/*` (mandatory for non-loopback) |
+| `AGY_GATEWAY_HOME` | `~/.agy-gateway` | State root directory and isolated account home parent |
+| `AGY_GATEWAY_DB_PATH` | `~/.agy-gateway/state.db` | SQLite state database path |
+| `AGY_GATEWAY_REQUEST_TIMEOUT_MS` | `300000` | Print-mode timeout for one `agy` request in milliseconds |
+| `AGY_BIN` | auto-detected | Explicit path to the official `agy` binary |
+
+### Routing Policy Overview
+
+The default `auto` policy keeps sticky multi-turn conversations pinned to the same account, prioritizes draining 5-hour windows resetting within 60 minutes or weekly windows within 12 hours, and scores remaining candidates by headroom, free concurrency slots, and upcoming resets (up to a 15-point bonus). Manual policies (`fill_first`, `reset_drain`, `highest_remaining`) can be toggled from the **Settings** tab or `PATCH /api/settings`.
+
+The web console resolves its initial locale from `?lang=en|ko` (session-only override), `localStorage` key `agy-gateway-lang`, then `navigator.language` (Korean for `ko*`, English otherwise). Switching language in **Settings** updates the UI live and preserves unsaved routing drafts.
+
+<details>
+<summary>ACP CLI environment variables (<code>src/acp/cli.ts</code>, <code>src/acp/daemon-client.ts</code>)</summary>
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `AGY_GATEWAY_URL` | `http://127.0.0.1:<AGY_GATEWAY_PORT or 2466>` | Daemon URL for reservation and lifecycle events. Plain HTTP with bearer auth is restricted to loopback hosts |
+| `AGY_GATEWAY_PORT` | `2466` | Derives the default daemon URL when `AGY_GATEWAY_URL` is unset |
+| `AGY_GATEWAY_AUTH_TOKEN` | unset | Bearer token sent to the daemon. Whitespace and control characters are rejected |
+| `AGY_GATEWAY_HOME` | `~/.agy-gateway` | Used with `AGY_GATEWAY_DB_PATH` to locate `state.db` for proxy lookup |
+| `AGY_GATEWAY_DB_PATH` | `$AGY_GATEWAY_HOME/state.db` | SQLite database path read for per-account proxy URLs before launch |
+| `AGY_BIN` | auto-detected | Explicit path to the `agy` binary |
+
+</details>
+
+<details>
+<summary>Runtime SQLite settings &amp; fixed limits (<code>PATCH /api/settings</code>)</summary>
+
+| Setting | Default | Allowed values | Description |
+| --- | --- | --- | --- |
+| `strategy` | `auto` | `auto`, `fill_first`, `reset_drain`, `highest_remaining` | Active account selection policy |
+| `reservePct` | `10` | `0` to `100` | Quota reserve floor in percent |
+| `maxConcurrentPerAccount` | `2` | `1` to `20` | Concurrent request cap per account |
+| `defaultCooldownMin` | `15` | `1` to `1440` | Base cooldown after rate limits, doubling up to 60 minutes |
+| `usagePollIntervalSec` | `300` | `5` to `3600` | Automatic quota polling cadence |
+| `preferEarlierReset` | `true` | boolean | `fill_first` tie-break favoring earlier quota resets |
+| `stickyCacheEnabled` | `true` | boolean | Enable multi-turn conversation pinning |
+| `stickyCacheTtlMin` | `30` | `5` to `240` | Sticky cache entry TTL in minutes |
+| `warmServerEnabled` | `true` | boolean | Reuse warm `agy server` processes for isolated accounts only |
+| `streamIdleTimeoutSec` | `180` | `30` to `1800` | Streaming idle watchdog timeout (rebases on host sleep jumps) |
+
+Fixed limits: max failover hops `2`, sticky cache capacity `500` entries, warm server idle timeout `900000` ms (15 minutes), print watchdog tick `1000` ms.
+
+</details>
+
+<details>
+<summary>Model catalog &amp; reasoning effort suffixes (<code>GET /v1/models</code>)</summary>
+
+| Model ID | Display label | `agy_bucket` |
+| --- | --- | --- |
+| `gemini-4-neon` | Gemini 4 Neon | `gemini` |
+| `gemini-4-carbon` | Gemini 4 Carbon | `gemini` |
+| `gemini-4-hydrogen` | Gemini 4 Hydrogen | `gemini` |
+| `gemini-helium` | Gemini Helium | `gemini` |
+| `claude-opus-5-5` | Claude Opus 5.5 | `3p` |
+| `claude-sonnet-5-5` | Claude Sonnet 5.5 | `3p` |
+
+Any catalog model ID may append a reasoning effort suffix (`none`, `low`, `medium`, `high`, `xhigh`, `max`), such as `gemini-4-neon-high`. An explicit `reasoning_effort` field (or `reasoningEffort` / `effort`) in the request body takes precedence over the suffix.
+
+</details>
+
+<details>
+<summary>Complete HTTP API endpoints (<code>/health</code>, <code>/v1/*</code>, <code>/api/*</code>)</summary>
+
+| Method &amp; Path | Description |
+| --- | --- |
+| `GET /health` | Service status, name, version (`0.4.0`), and uptime |
+| `GET /v1/models` | OpenAI-compatible model catalog with `agy_bucket` |
+| `POST /v1/chat/completions` | Chat completion endpoint (streaming SSE or JSON, optional `reasoning_effort`) |
+| `GET /api/overview` | Auth state, model count, account summary, active requests, and daily totals |
+| `GET /api/analytics?range=24h\|7d\|30d` | Summary metrics, time-series buckets, model share, account stats, and reference API pricing estimates |
+| `GET /api/logs` | Recent request logs (limit up to `500`) |
+| `GET`, `PATCH`, `PUT /api/settings` | Read or update runtime routing and optimization settings |
+| `GET /api/accounts` | List configured accounts with quota snapshots |
+| `POST /api/accounts/import-host` | Import the existing host `agy` login as a `host` account |
+| `POST /api/accounts/login/start` | Start a browserless isolated account login session |
+| `POST /api/accounts/login/:sessionId/code` | Submit the verification code for an active login session |
+| `POST /api/accounts/login/:sessionId/cancel` | Cancel an active login session |
+| `GET`, `PATCH`, `PUT`, `DELETE /api/accounts/:id` | Read, edit alias/proxy, pause/resume, or delete an account |
+| `PUT`, `POST /api/accounts/reorder` | Update account priority order |
+| `POST /api/accounts/:id/refresh` | Refresh quota for a single account |
+| `POST /api/accounts/refresh-all` | Refresh quota for all accounts |
+| `GET`, `POST /api/router/select` | Inspect or reserve the next eligible account for routing |
+| `POST /api/events/acp` | Record ACP session lifecycle events |
+
+</details>
 
 ## Security Model
 
-- Loopback-only default bind on `127.0.0.1:2466`. Unless `AGY_GATEWAY_ALLOW_NON_LOOPBACK=1`, requests with a non-loopback `Host` header or `Origin` header are rejected.
-- Non-loopback binds require both `AGY_GATEWAY_ALLOW_NON_LOOPBACK=1` and a non-empty `AGY_GATEWAY_AUTH_TOKEN`. When either is active, `/api/*` and `/v1/*` require `Authorization: Bearer <token>`, checked in constant time.
-- State-mutating `/api` and `/v1` requests with a body require a JSON `Content-Type`.
-- Isolated account homes. Child `agy` processes receive `HOME`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME`, and `XDG_DATA_HOME` under the account home. Inherited proxy variables, `AGY_GATEWAY_*` variables, `AGY_AUTH_TOKEN`, and `Authorization` keys are stripped before per-account proxy settings are applied.
-- Secret redaction. OAuth codes, bearer tokens, labelled secrets, URL query credentials, and proxy userinfo are redacted before truncation in logs, errors, and API views.
-- No external proxy by default. An account-level proxy URL is optional and stored only in local SQLite. Redacted proxy URLs are refused at launch.
-- Gateway state lives under `~/.agy-gateway` with directory mode `0700`. The SQLite database holds account metadata, settings, and request logs.
+- **Loopback default:** Binds to `127.0.0.1:2466`. Without `AGY_GATEWAY_ALLOW_NON_LOOPBACK=1`, requests carrying non-loopback `Host` or `Origin` headers are rejected.
+- **Bearer auth enforcement:** Non-loopback binds require both `AGY_GATEWAY_ALLOW_NON_LOOPBACK=1` and a non-empty `AGY_GATEWAY_AUTH_TOKEN`. When enabled, `/api/*` and `/v1/*` verify `Authorization: Bearer <token>` in constant time.
+- **Strict request validation:** State-mutating `/api` and `/v1` requests with a body require a JSON `Content-Type`.
+- **Isolated child environments:** Child `agy` processes receive `HOME`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME`, and `XDG_DATA_HOME` scoped to the account directory. Inherited proxy variables, `AGY_GATEWAY_*` keys, `AGY_AUTH_TOKEN`, and `Authorization` are stripped before per-account proxy settings are applied.
+- **Secret redaction:** OAuth codes, bearer tokens, labelled secrets, URL query credentials, and proxy userinfo are redacted before truncation in logs, error details, and API responses.
+- **Local storage permissions:** Gateway state resides under `~/.agy-gateway` with directory mode `0700`. Optional per-account proxy URLs stay in local SQLite, and redacted proxy strings are refused at launch.
 
 ## Disclaimer
 
-agy-gateway is an unofficial local tool that wraps the official `agy` CLI. It is not affiliated with, endorsed by, or sponsored by Google. The Google Antigravity terms and FAQ restrict use of external inference proxies. Users are solely responsible for reviewing and complying with all applicable terms of service before deploying or using this software.
+`agy-gateway` is an unofficial local utility that wraps the official `agy` CLI. It is not affiliated with, endorsed by, or sponsored by Google. Users are solely responsible for reviewing and complying with all applicable terms of service before installing or running this software.
 
 ## License
 

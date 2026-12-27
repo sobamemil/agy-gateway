@@ -4,11 +4,7 @@ import { buildModalHeader, progressSegments } from "./modal.js";
 import { copyButton } from "./copy.js";
 import { formatElapsed } from "./format.js";
 import * as api from "./api.js";
-
-const STEP2_EYEBROW = "2 / 3 · Google 로그인";
-const STEP2_TITLE = "브라우저에서 로그인을 마쳐 주세요";
-const CODE_REJECTED = "코드를 확인하지 못했습니다. 새 코드를 받거나 새 URL로 다시 시도하세요.";
-const TRANSPORT_ERROR = "게이트웨이에 연결할 수 없습니다. 잠시 후 다시 시도하세요.";
+import { t } from "./i18n.js";
 
 export function stopTimer(ctl) {
   if (ctl.state.timerId !== null) {
@@ -47,7 +43,7 @@ export function startTimer(ctl) {
       return;
     }
     if (state.timerNode && state.timerNode.isConnected) {
-      state.timerNode.textContent = `경과 ${formatElapsed(state.elapsed)}`;
+      state.timerNode.textContent = t("add.elapsed", { time: formatElapsed(state.elapsed) });
     }
   }, 1000);
 }
@@ -64,9 +60,9 @@ function buildUrlSection(ctl) {
   const state = ctl.state;
   const session = state.session;
   const pending = state.urlLoading || !session.loginUrl;
-  const labelRow = h("div", { class: "field__label-row" }, h("span", { class: "field__label", text: "공식 로그인 주소" }));
+  const labelRow = h("div", { class: "field__label-row" }, h("span", { class: "field__label", text: t("add.loginUrlLabel") }));
   if (!pending && !state.expired && isHttpsUrl(session.loginUrl)) {
-    labelRow.append(h("a", { class: "login-link", href: session.loginUrl, target: "_blank", rel: "noopener noreferrer" }, "브라우저에서 열기", icon("external-link")));
+    labelRow.append(h("a", { class: "login-link", href: session.loginUrl, target: "_blank", rel: "noopener noreferrer" }, t("add.openBrowser"), icon("external-link")));
   }
   const field = h("div", { class: `url-field${state.expired ? " is-disabled" : ""}` });
   if (pending) {
@@ -76,11 +72,11 @@ function buildUrlSection(ctl) {
   }
   const row = h("div", { class: "url-row" }, field);
   if (state.expired) {
-    row.append(makeButton({ variant: "secondary", label: "새 URL 받기", onClick: () => requestNewUrl(ctl, true), className: "copy-btn" }));
+    row.append(makeButton({ variant: "secondary", label: t("add.newUrl"), onClick: () => requestNewUrl(ctl, true), className: "copy-btn" }));
   } else if (pending) {
-    row.append(h("button", { type: "button", class: "btn btn--secondary copy-btn", disabled: true, "aria-busy": "true" }, spinner(), h("span", { class: "btn__label", text: "준비 중…" })));
+    row.append(h("button", { type: "button", class: "btn btn--secondary copy-btn", disabled: true, "aria-busy": "true" }, spinner(), h("span", { class: "btn__label", text: t("common.preparing") })));
   } else {
-    row.append(copyButton({ label: "URL 복사", getText: () => state.session.loginUrl, className: "copy-btn" }));
+    row.append(copyButton({ label: t("add.copyUrl"), getText: () => state.session.loginUrl, className: "copy-btn" }));
   }
   return h("div", {}, labelRow, row);
 }
@@ -96,11 +92,11 @@ function buildWaitingRow(ctl) {
     return h(
       "div",
       { class: "waiting-row" },
-      h("div", { class: "waiting-row__left" }, icon("alert"), h("span", { text: "로그인 시간이 만료되었습니다" })),
+      h("div", { class: "waiting-row__left" }, icon("alert"), h("span", { text: t("add.expired") })),
     );
   }
-  const label = state.verifying ? "인증 확인 중" : "브라우저 로그인 대기 중";
-  const timer = state.verifying ? null : h("span", { class: "waiting-row__timer", text: `경과 ${formatElapsed(state.elapsed)}` });
+  const label = state.verifying ? t("add.verifying") : t("add.waiting");
+  const timer = state.verifying ? null : h("span", { class: "waiting-row__timer", text: t("add.elapsed", { time: formatElapsed(state.elapsed) }) });
   state.timerNode = timer;
   return h("div", { class: "waiting-row" }, h("div", { class: "waiting-row__left" }, spinner(), h("span", { text: label })), timer);
 }
@@ -113,7 +109,7 @@ function buildCodeSection(ctl, disabled) {
     rows: "2",
     spellcheck: "false",
     autocomplete: "off",
-    placeholder: "Google이 표시한 코드를 붙여 넣으세요",
+    placeholder: t("add.codePlaceholder"),
     disabled,
     "aria-describedby": "login-code-error",
   });
@@ -125,7 +121,7 @@ function buildCodeSection(ctl, disabled) {
   if (state.codeError) {
     errorNode.append(h("span", { text: state.codeError }));
     if (state.codeRejected) {
-      errorNode.append(h("button", { type: "button", class: "text-link", text: "새 URL 받기", onClick: () => requestNewUrl(ctl, false) }));
+      errorNode.append(h("button", { type: "button", class: "text-link", text: t("add.newUrl"), onClick: () => requestNewUrl(ctl, false) }));
       errorNode.lastChild.style.marginLeft = "6px";
     }
   }
@@ -143,9 +139,9 @@ function buildCodeSection(ctl, disabled) {
   return h(
     "div",
     { class: "code-section" },
-    h("div", { class: "field__label-row" }, h("label", { class: "field__label", for: "login-code", text: "인증 코드" })),
+    h("div", { class: "field__label-row" }, h("label", { class: "field__label", for: "login-code", text: t("add.codeLabel") })),
     textarea,
-    h("div", { class: "field__helper", text: "붙여 넣은 코드의 앞뒤 공백은 자동으로 제거됩니다." }),
+    h("div", { class: "field__helper", text: t("add.codeHelper") }),
     errorNode,
   );
 }
@@ -153,14 +149,14 @@ function buildCodeSection(ctl, disabled) {
 function buildFooter(ctl) {
   const state = ctl.state;
   const busy = state.verifying || state.urlLoading;
-  const cancel = makeButton({ variant: "ghost", label: "취소", onClick: () => ctl.cancel() });
+  const cancel = makeButton({ variant: "ghost", label: t("common.cancel"), onClick: () => ctl.cancel() });
   cancel.disabled = busy;
-  const submit = makeButton({ variant: "primary", label: "인증 완료" });
+  const submit = makeButton({ variant: "primary", label: t("add.completeAuth") });
   submit.type = "submit";
   if (state.verifying) {
-    setBusy(submit, true, "인증 중…", null, "인증 완료");
+    setBusy(submit, true, t("add.verifyingBtn"), null, t("add.completeAuth"));
   } else if (state.urlLoading) {
-    setBusy(submit, true, "준비 중…", null, "인증 완료");
+    setBusy(submit, true, t("common.preparing"), null, t("add.completeAuth"));
   } else if (state.expired || state.urlError) {
     submit.disabled = true;
   }
@@ -170,18 +166,18 @@ function buildFooter(ctl) {
 export function buildStep2(ctl) {
   const state = ctl.state;
   const { header, closeButton } = buildModalHeader({
-    eyebrow: STEP2_EYEBROW,
+    eyebrow: t("add.step2Eyebrow"),
     titleId: "add-account-title",
-    title: STEP2_TITLE,
+    title: t("add.step2Title"),
     onClose: () => ctl.cancel(),
     segments: progressSegments(1, 1),
   });
   closeButton.disabled = state.verifying || state.urlLoading;
   const disabled = state.expired || state.urlError || state.urlLoading || state.verifying;
-  const body = h("div", { class: "modal__body" }, h("div", { class: "step-fade" }, h("p", { class: "modal__intro", text: "공식 Google 로그인 주소를 열고, 인증 후 표시되는 코드를 붙여 넣으세요." })));
+  const body = h("div", { class: "modal__body" }, h("div", { class: "step-fade" }, h("p", { class: "modal__intro", text: t("add.step2Intro") })));
   const content = body.firstChild;
   if (state.urlError) {
-    content.append(buildBanner({ kind: "error", text: "로그인 주소를 만들지 못했습니다.", actionLabel: "다시 시도", onAction: () => requestNewUrl(ctl, true) }));
+    content.append(buildBanner({ kind: "error", text: t("add.urlError"), actionLabel: t("common.retry"), onAction: () => requestNewUrl(ctl, true) }));
     content.append(h("div", { style: { height: "16px" } }));
   } else {
     content.append(buildUrlSection(ctl));
@@ -269,7 +265,7 @@ export async function requestNewUrl(ctl, fromExpired) {
 
 function rejectInline(ctl) {
   const state = ctl.state;
-  state.codeError = CODE_REJECTED;
+  state.codeError = t("add.codeRejected");
   state.codeRejected = true;
   startTimer(ctl);
   ctl.render();
@@ -296,7 +292,7 @@ export async function submitCode(ctl) {
   }
   const code = state.code.trim();
   if (code.length === 0) {
-    state.codeError = "인증 코드를 입력하세요.";
+    state.codeError = t("add.codeRequired");
     state.codeRejected = false;
     ctl.render();
     return;
@@ -314,7 +310,7 @@ export async function submitCode(ctl) {
     return;
   }
   if (result.status === 0) {
-    state.verifyError = TRANSPORT_ERROR;
+    state.verifyError = t("add.transportError");
     startTimer(ctl);
     ctl.render();
     return;

@@ -5,11 +5,7 @@ import * as api from "./api.js";
 import { actions } from "./state.js";
 import { buildStep2, focusStep2, startTimer, stopTimer, submitCode } from "./modal-add-step2.js";
 import { buildStep3, retryNewSession, retryQuota } from "./modal-add-step3.js";
-
-const ALIAS_TAKEN = "이미 사용 중인 표시 이름입니다. 다른 이름을 입력하세요.";
-const PROXY_ERROR = "올바른 프록시 주소를 입력하세요. 예: http://host:port";
-const NETWORK_ERROR = "게이트웨이에 연결할 수 없습니다. 이 Mac에서 게이트웨이가 실행 중인지 확인한 뒤 다시 시도하세요.";
-const PREPARE_ERROR = "계정을 준비하지 못했습니다. 잠시 후 다시 시도하세요.";
+import { t } from "./i18n.js";
 
 function createState() {
   return {
@@ -44,10 +40,10 @@ function createState() {
 
 function formBannerMessage(state) {
   if (state.errorKind === "network") {
-    return NETWORK_ERROR;
+    return t("add.networkError");
   }
   if (state.errorKind === "prepare") {
-    return PREPARE_ERROR;
+    return t("add.prepareError");
   }
   return null;
 }
@@ -76,12 +72,12 @@ function buildTextField({ id, label, control, helper, errorText, counter = null 
 
 function buildStep1Fields(ctl, aliasInput, proxyInput, counter) {
   const state = ctl.state;
-  const aliasField = buildTextField({ id: "add-alias", label: "표시 이름", control: aliasInput, helper: "목록과 호출 로그에 표시됩니다.", errorText: state.fieldErrors.alias, counter });
+  const aliasField = buildTextField({ id: "add-alias", label: t("edit.aliasLabel"), control: aliasInput, helper: t("edit.aliasHelper"), errorText: state.fieldErrors.alias, counter });
   const proxyField = buildTextField({
     id: "add-proxy",
-    label: "HTTPS 프록시 (선택)",
+    label: t("edit.proxyLabel"),
     control: proxyInput,
-    helper: "지정하면 이 계정의 로그인과 호출에만 사용됩니다. http, https, socks5, socks5h를 지원합니다.",
+    helper: t("add.proxyHelper"),
     errorText: state.fieldErrors.proxy,
   });
   aliasInput.addEventListener("input", () => {
@@ -105,30 +101,30 @@ function buildStep1Fields(ctl, aliasInput, proxyInput, counter) {
 function buildStep1(ctl) {
   const state = ctl.state;
   const { header, closeButton } = buildModalHeader({
-    eyebrow: "1 / 3 · 계정 정보",
+    eyebrow: t("add.step1Eyebrow"),
     titleId: "add-account-title",
-    title: "새 계정 추가",
+    title: t("add.step1Title"),
     onClose: () => ctl.cancel(),
     segments: progressSegments(0, 0),
   });
   closeButton.disabled = state.busy;
-  const aliasInput = h("input", { class: "input", id: "add-alias", name: "alias", type: "text", value: state.alias, maxlength: "40", autocomplete: "off", spellcheck: "false", placeholder: "예: work-main", disabled: state.busy });
+  const aliasInput = h("input", { class: "input", id: "add-alias", name: "alias", type: "text", value: state.alias, maxlength: "40", autocomplete: "off", spellcheck: "false", placeholder: t("add.aliasPlaceholder"), disabled: state.busy });
   const proxyInput = h("input", { class: "input", id: "add-proxy", name: "proxy", type: "text", value: state.proxy, autocomplete: "off", spellcheck: "false", placeholder: "http://host:port", disabled: state.busy });
   const counter = h("span", { class: "field__counter", text: `${[...state.alias].length} / 40` });
   const fields = buildStep1Fields(ctl, aliasInput, proxyInput, counter);
-  const callout = buildBanner({ kind: "info", lead: "시크릿 창에서 로그인하면 쿠키 교차 오염을 막을 수 있습니다", text: " 로그인을 마친 뒤 시크릿 창을 닫아도 계정은 유지됩니다." });
+  const callout = buildBanner({ kind: "info", lead: t("add.incognitoLead"), text: t("add.incognitoRest") });
   callout.classList.add("callout");
-  const content = h("div", { class: "step-fade" }, h("p", { class: "modal__intro", text: "표시 이름과 필요하면 프록시를 지정한 뒤 Google 로그인을 시작합니다." }), fields, callout);
+  const content = h("div", { class: "step-fade" }, h("p", { class: "modal__intro", text: t("add.step1Intro") }), fields, callout);
   const bannerText = formBannerMessage(state);
   if (bannerText) {
     content.append(h("div", { class: "modal__banner" }, buildBanner({ kind: "error", text: bannerText })));
   }
-  const cancel = makeButton({ variant: "ghost", label: "취소", onClick: () => ctl.cancel(), className: "btn--lg" });
+  const cancel = makeButton({ variant: "ghost", label: t("common.cancel"), onClick: () => ctl.cancel(), className: "btn--lg" });
   cancel.disabled = state.busy;
-  const submit = makeButton({ variant: "primary", label: "로그인 시작" });
+  const submit = makeButton({ variant: "primary", label: t("add.startLogin") });
   submit.type = "submit";
   if (state.busy) {
-    setBusy(submit, true, "준비 중…", null, "로그인 시작");
+    setBusy(submit, true, t("common.preparing"), null, t("add.startLogin"));
   }
   return { header, body: h("div", { class: "modal__body" }, content), footer: h("div", { class: "modal__footer" }, cancel, submit), closeButton, aliasInput, proxyInput };
 }
@@ -155,7 +151,7 @@ async function submitStep1(ctl) {
   const aliasResult = validateAliasInput(state.alias);
   const proxyResult = validateProxyInput(state.proxy);
   state.fieldErrors.alias = aliasResult.ok ? "" : aliasResult.message;
-  state.fieldErrors.proxy = proxyResult.ok ? "" : PROXY_ERROR;
+  state.fieldErrors.proxy = proxyResult.ok ? "" : t("proxy.error");
   if (!aliasResult.ok || !proxyResult.ok) {
     state.focusField = aliasResult.ok ? "proxy" : "alias";
     ctl.render();
@@ -185,10 +181,10 @@ async function submitStep1(ctl) {
   if (result.status === 0) {
     state.errorKind = "network";
   } else if (result.data.code === "alias_taken" || result.data.code === "invalid_alias") {
-    state.fieldErrors.alias = ALIAS_TAKEN;
+    state.fieldErrors.alias = t("alias.taken");
     state.focusField = "alias";
   } else if (result.data.code === "invalid_proxy") {
-    state.fieldErrors.proxy = PROXY_ERROR;
+    state.fieldErrors.proxy = t("proxy.error");
     state.focusField = "proxy";
   } else {
     state.errorKind = "prepare";
@@ -266,7 +262,7 @@ function revertToDuplicateAlias(ctl) {
   state.session = null;
   state.step = 1;
   state.busy = false;
-  state.fieldErrors = { alias: ALIAS_TAKEN, proxy: "" };
+  state.fieldErrors = { alias: t("alias.taken"), proxy: "" };
   state.focusField = "alias";
   state.result = null;
   ctl.render();

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ko">
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
@@ -13,6 +13,25 @@
       } catch (e) {
         // Ignore storage access errors in restricted contexts.
       }
+      try {
+        var qp = new URLSearchParams(location.search).get("lang");
+        var ql = qp ? qp.trim().toLowerCase() : "";
+        var lang = ql === "en" || ql === "ko" ? ql : "";
+        if (!lang) {
+          try {
+            var sl = localStorage.getItem("agy-gateway-lang");
+            if (sl === "en" || sl === "ko") lang = sl;
+          } catch (e2) {
+            // Ignore storage access errors.
+          }
+        }
+        if (!lang && typeof navigator !== "undefined" && typeof navigator.language === "string") {
+          lang = navigator.language.trim().toLowerCase().indexOf("ko") === 0 ? "ko" : "en";
+        }
+        document.documentElement.lang = lang === "ko" ? "ko" : "en";
+      } catch (e3) {
+        document.documentElement.lang = "en";
+      }
     </script>
     <title>AGY Gateway</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
@@ -20,12 +39,12 @@
     <link rel="stylesheet" href="/styles-views.css" />
   </head>
   <body>
-    <a class="sr-only" href="#main">본문으로 건너뛰기</a>
+    <a class="sr-only" href="#main">Skip to main content</a>
 
     <header class="site-header">
       <div class="header-inner shell">
-        <h1 class="sr-only">AGY Gateway 운영 콘솔</h1>
-        <a class="brand" href="#accounts" aria-label="AGY Gateway 홈">
+        <h1 class="sr-only">AGY Gateway Console</h1>
+        <a class="brand" href="#accounts" aria-label="AGY Gateway home">
           <svg class="brand-mark" viewBox="0 0 28 28" width="28" height="28" aria-hidden="true">
             <rect class="brand-mark__bg" x="0.5" y="0.5" width="27" height="27" rx="7"/>
             <path class="brand-mark__posts" d="M7.5 8.5V19.5M20.5 8.5V19.5" fill="none" stroke-width="2" stroke-linecap="round"/>
@@ -39,28 +58,28 @@
           <span class="loopback__text">
             <span class="loopback__host" id="loopback-host">127.0.0.1:2466</span>
             <span class="loopback__sep" aria-hidden="true">·</span>
-            <span class="loopback__label" id="loopback-label" aria-live="polite">확인 중</span>
+            <span class="loopback__label" id="loopback-label" aria-live="polite">Checking</span>
           </span>
         </div>
 
         <div class="header-spacer"></div>
 
         <div class="header-right">
-          <button type="button" class="strategy" id="strategy-btn" aria-label="설정 열기">
-            <span class="strategy__prefix" aria-hidden="true">전략</span>
-            <span class="strategy__value" id="strategy-value">확인 중</span>
+          <button type="button" class="strategy" id="strategy-btn" aria-label="Open settings">
+            <span class="strategy__prefix" aria-hidden="true">Policy</span>
+            <span class="strategy__value" id="strategy-value">Checking</span>
           </button>
           <button type="button" class="btn btn--secondary refresh-all" id="refresh-all-btn" disabled>
             <span class="btn__lead" id="refresh-all-lead" aria-hidden="true"></span>
-            <span class="btn__label" id="refresh-all-label">전체 새로고침</span>
+            <span class="btn__label" id="refresh-all-label">Refresh all</span>
           </button>
-          <button type="button" class="btn btn--primary add-account" id="add-account-btn" aria-label="계정 추가">
+          <button type="button" class="btn btn--primary add-account" id="add-account-btn" aria-label="Add account">
             <span class="btn__lead" id="add-account-lead" aria-hidden="true">
               <svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" focusable="false">
                 <use href="#i-plus"></use>
               </svg>
             </span>
-            <span class="btn__label">계정 추가</span>
+            <span class="btn__label">Add account</span>
           </button>
         </div>
       </div>
@@ -69,60 +88,60 @@
     <main class="shell main" id="main">
       <div id="global-banner" class="banner-slot"></div>
 
-      <section class="kpis" id="kpi-strip" aria-label="요약 지표">
+      <section class="kpis" id="kpi-strip" aria-label="Summary metrics">
         <article class="kpi">
-          <div class="kpi__label">활성 계정</div>
+          <div class="kpi__label">Active Accounts</div>
           <div class="kpi__value" id="kpi-accounts-value"></div>
           <div class="kpi__foot" id="kpi-accounts-foot"></div>
         </article>
         <article class="kpi">
-          <div class="kpi__label">Gemini 통합 잔여량</div>
+          <div class="kpi__label">Gemini Quota Pool</div>
           <div class="kpi__value" id="kpi-gemini-value"></div>
           <div class="kpi__foot" id="kpi-gemini-foot"></div>
         </article>
         <article class="kpi">
-          <div class="kpi__label">24시간 호출 · 캐시</div>
+          <div class="kpi__label">24h Calls · Cache</div>
           <div class="kpi__value" id="kpi-calls-value"></div>
           <div class="kpi__foot" id="kpi-calls-foot"></div>
         </article>
         <article class="kpi">
-          <div class="kpi__label">추정 절약액 (24시간)</div>
+          <div class="kpi__label">Est. Savings (24h)</div>
           <div class="kpi__value" id="kpi-savings-value"></div>
           <div class="kpi__foot" id="kpi-savings-foot"></div>
         </article>
       </section>
 
       <div class="workspace">
-        <nav class="tabs" role="tablist" aria-label="주요 보기">
+        <nav class="tabs" role="tablist" aria-label="Primary views">
           <button type="button" class="tab" role="tab" id="tab-accounts" aria-controls="panel-accounts" aria-selected="true" tabindex="0" data-tab="accounts">
-            대시보드 <span class="tab__count" id="tab-accounts-count"></span>
+            Dashboard <span class="tab__count" id="tab-accounts-count"></span>
           </button>
-          <button type="button" class="tab" role="tab" id="tab-reports" aria-controls="panel-reports" aria-selected="false" tabindex="-1" data-tab="reports">리포트</button>
-          <button type="button" class="tab" role="tab" id="tab-logs" aria-controls="panel-logs" aria-selected="false" tabindex="-1" data-tab="logs">요청 로그</button>
-          <button type="button" class="tab" role="tab" id="tab-clients" aria-controls="panel-clients" aria-selected="false" tabindex="-1" data-tab="clients">API · 연동</button>
+          <button type="button" class="tab" role="tab" id="tab-reports" aria-controls="panel-reports" aria-selected="false" tabindex="-1" data-tab="reports">Reports</button>
+          <button type="button" class="tab" role="tab" id="tab-logs" aria-controls="panel-logs" aria-selected="false" tabindex="-1" data-tab="logs">Request Logs</button>
+          <button type="button" class="tab" role="tab" id="tab-clients" aria-controls="panel-clients" aria-selected="false" tabindex="-1" data-tab="clients">API &amp; Clients</button>
           <button type="button" class="tab" role="tab" id="tab-settings" aria-controls="panel-settings" aria-selected="false" tabindex="-1" data-tab="settings">
-            설정 <span class="tab__dot" id="tab-settings-dot" hidden aria-hidden="true"></span>
+            Settings <span class="tab__dot" id="tab-settings-dot" hidden aria-hidden="true"></span>
           </button>
         </nav>
 
         <section class="panel" id="panel-accounts" role="tabpanel" aria-labelledby="tab-accounts">
-          <h2 class="sr-only">대시보드</h2>
+          <h2 class="sr-only">Dashboard</h2>
           <div id="accounts-slot"></div>
         </section>
         <section class="panel" id="panel-reports" role="tabpanel" aria-labelledby="tab-reports" hidden>
-          <h2 class="sr-only">리포트</h2>
+          <h2 class="sr-only">Reports</h2>
           <div id="reports-slot"></div>
         </section>
         <section class="panel" id="panel-logs" role="tabpanel" aria-labelledby="tab-logs" hidden>
-          <h2 class="sr-only">요청 로그</h2>
+          <h2 class="sr-only">Request Logs</h2>
           <div id="logs-slot"></div>
         </section>
         <section class="panel" id="panel-clients" role="tabpanel" aria-labelledby="tab-clients" hidden>
-          <h2 class="sr-only">API · 연동</h2>
+          <h2 class="sr-only">API &amp; Clients</h2>
           <div id="clients-slot"></div>
         </section>
         <section class="panel" id="panel-settings" role="tabpanel" aria-labelledby="tab-settings" hidden>
-          <h2 class="sr-only">설정</h2>
+          <h2 class="sr-only">Settings</h2>
           <div id="settings-slot"></div>
         </section>
       </div>

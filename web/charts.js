@@ -1,5 +1,6 @@
 import { h } from "./dom.js";
 import { formatCompactNumber, formatNumber, formatUsd } from "./format.js";
+import { t } from "./i18n.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -22,7 +23,9 @@ function metricValue(point, metric) {
 }
 
 function formatMetric(value, metric) {
-  return metric === "tokens" ? `${formatCompactNumber(value)} 토큰` : `${formatNumber(value)}건`;
+  return metric === "tokens"
+    ? t("common.tokensUnit", { value: formatCompactNumber(value) })
+    : t("common.callsUnit", { value: formatNumber(value) });
 }
 
 function formatTick(value, metric) {
@@ -31,11 +34,11 @@ function formatTick(value, metric) {
 }
 
 function buildReadout(point, metric) {
-  if (!point) return "막대에 마우스를 올려 상세 수치를 확인하세요";
+  if (!point) return t("chart.hoverHint");
   const parts = [point.label, formatMetric(metricValue(point, metric), metric)];
-  if (metric === "requests" && point.errors > 0) parts.push(`오류 ${point.errors}건`);
-  if (metric === "tokens" && point.cacheReadTokens > 0) parts.push(`캐시 ${formatCompactNumber(point.cacheReadTokens)}`);
-  if (point.estimatedSavedUsd > 0) parts.push(`추정 ${formatUsd(point.estimatedSavedUsd)}`);
+  if (metric === "requests" && point.errors > 0) parts.push(t("chart.errorCount", { n: point.errors }));
+  if (metric === "tokens" && point.cacheReadTokens > 0) parts.push(t("chart.cacheCount", { value: formatCompactNumber(point.cacheReadTokens) }));
+  if (point.estimatedSavedUsd > 0) parts.push(t("chart.estUsd", { value: formatUsd(point.estimatedSavedUsd) }));
   return parts.join(" · ");
 }
 
@@ -68,9 +71,9 @@ export function buildSparkBars(timeseries, metric = "requests") {
     viewBox: `0 0 ${width} ${height}`,
     preserveAspectRatio: "xMidYMid meet",
     role: "img",
-    "aria-label": "최근 24시간 시간별 호출 추이",
+    "aria-label": t("chart.sparkAria"),
   });
-  const readout = h("span", { class: "spark-readout mono", text: "24시간 시간대별" });
+  const readout = h("span", { class: "spark-readout mono", text: t("chart.sparkDefault") });
 
   svg.append(svgEl("line", { x1: 0, y1: height - padY, x2: width, y2: height - padY, class: "chart-baseline" }));
   points.forEach((pt, idx) => {
@@ -80,8 +83,11 @@ export function buildSparkBars(timeseries, metric = "requests") {
     const y = height - padY - barH;
     const cls = val === 0 ? "spark-bar is-empty" : pt.errors > 0 ? "spark-bar has-error" : "spark-bar";
     const rect = svgEl("rect", { x: x.toFixed(1), y: y.toFixed(1), width: barW.toFixed(1), height: barH.toFixed(1), rx: 2, class: cls });
-    rect.addEventListener("pointerenter", () => { readout.textContent = `${pt.label} · ${formatNumber(pt.requests)}건${pt.errors > 0 ? ` (오류 ${pt.errors})` : ""}`; });
-    rect.addEventListener("pointerleave", () => { readout.textContent = "24시간 시간대별"; });
+    rect.addEventListener("pointerenter", () => {
+      const base = t("chart.sparkHover", { label: pt.label, calls: t("common.callsUnit", { value: formatNumber(pt.requests) }) });
+      readout.textContent = pt.errors > 0 ? `${base}${t("chart.sparkHoverErr", { n: pt.errors })}` : base;
+    });
+    rect.addEventListener("pointerleave", () => { readout.textContent = t("chart.sparkDefault"); });
     const title = svgEl("title");
     title.textContent = buildReadout(pt, metric);
     rect.append(title);
@@ -119,7 +125,7 @@ export function buildReportChart(timeseries, metric = "requests") {
     class: "report-svg",
     viewBox: `0 0 ${width} ${height}`,
     role: "img",
-    "aria-label": metric === "tokens" ? "기간별 토큰 사용량 추이 차트" : "기간별 호출 수 추이 차트",
+    "aria-label": metric === "tokens" ? t("chart.reportTokensAria") : t("chart.reportCallsAria"),
   });
 
   for (let i = 0; i <= gridCount; i += 1) {
@@ -179,7 +185,7 @@ export function buildShareBar(items) {
   if (rows.length === 0) {
     return h("div", { class: "share-bar is-empty", "aria-hidden": "true" });
   }
-  const track = h("div", { class: "share-bar", role: "img", "aria-label": "모델별 사용 비중" });
+  const track = h("div", { class: "share-bar", role: "img", "aria-label": t("chart.shareBarAria") });
   rows.forEach((item, idx) => {
     const cls = `share-bar__seg share-bar__seg--${Math.min(idx, 3)}`;
     track.append(h("span", { class: cls, style: { width: `${Math.max(1.5, item.sharePct)}%` }, title: `${item.model} · ${item.sharePct}%` }));

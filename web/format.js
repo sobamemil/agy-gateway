@@ -1,15 +1,17 @@
+import { getLocale, t } from "./i18n.js";
+
 const MINUTE_MS = 60_000;
 const HOUR_MS = 3_600_000;
 const DAY_MS = 86_400_000;
 
 export function maskAccountStatus(account, now = Date.now()) {
-  if (account.status === "paused") return { key: "paused", label: "일시정지" };
-  if (account.status === "needs_login") return { key: "login", label: "로그인 필요" };
-  if (account.status === "tos_error") return { key: "blocked", label: "차단 감지" };
-  if (account.status === "disabled") return { key: "exhausted", label: "한도 소진" };
-  if (account.status === "error") return { key: "waiting", label: "대기" };
-  if (account.cooldownUntil && Date.parse(account.cooldownUntil) > now) return { key: "waiting", label: "대기" };
-  return { key: "ok", label: "정상" };
+  if (account.status === "paused") return { key: "paused", label: t("status.paused") };
+  if (account.status === "needs_login") return { key: "login", label: t("status.login") };
+  if (account.status === "tos_error") return { key: "blocked", label: t("status.blocked") };
+  if (account.status === "disabled") return { key: "exhausted", label: t("status.exhausted") };
+  if (account.status === "error") return { key: "waiting", label: t("status.waiting") };
+  if (account.cooldownUntil && Date.parse(account.cooldownUntil) > now) return { key: "waiting", label: t("status.waiting") };
+  return { key: "ok", label: t("status.ok") };
 }
 
 export function statusPillKind(key) {
@@ -38,28 +40,28 @@ export function clampPct(pct) {
 
 export function formatCountdown(resetAt, now = Date.now()) {
   if (!resetAt) {
-    return "초기화 정보 없음";
+    return t("reset.none");
   }
   const target = Date.parse(resetAt);
   if (!Number.isFinite(target)) {
-    return "초기화 정보 없음";
+    return t("reset.none");
   }
   const remaining = target - now;
   if (remaining < MINUTE_MS) {
-    return "곧 초기화";
+    return t("reset.soon");
   }
   const totalMinutes = Math.floor(remaining / MINUTE_MS);
   if (totalMinutes < 60) {
-    return `${totalMinutes}분 후 초기화`;
+    return t("reset.minutes", { m: totalMinutes });
   }
   const totalHours = Math.floor(totalMinutes / 60);
   if (totalHours < 24) {
     const minutes = totalMinutes % 60;
-    return minutes === 0 ? `${totalHours}시간 후 초기화` : `${totalHours}시간 ${minutes}분 후 초기화`;
+    return minutes === 0 ? t("reset.hours", { h: totalHours }) : t("reset.hoursMinutes", { h: totalHours, m: minutes });
   }
   const days = Math.floor(totalHours / 24);
   const hours = totalHours % 24;
-  return hours === 0 ? `${days}일 후 초기화` : `${days}일 ${hours}시간 후 초기화`;
+  return hours === 0 ? t("reset.days", { d: days }) : t("reset.daysHours", { d: days, h: hours });
 }
 
 function pad2(value) {
@@ -80,7 +82,7 @@ export function formatDateLabel(value, now = new Date()) {
     return "";
   }
   const sameDay = date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth() && date.getDate() === now.getDate();
-  return sameDay ? "오늘" : `${pad2(date.getMonth() + 1)}.${pad2(date.getDate())}`;
+  return sameDay ? t("common.today") : `${pad2(date.getMonth() + 1)}.${pad2(date.getDate())}`;
 }
 
 export function formatFullTitle(value) {
@@ -88,7 +90,8 @@ export function formatFullTitle(value) {
   if (Number.isNaN(date.getTime())) {
     return "";
   }
-  return date.toLocaleString("ko-KR", { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+  const localeTag = getLocale() === "ko" ? "ko-KR" : "en-US";
+  return date.toLocaleString(localeTag, { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
 }
 
 export function formatElapsed(totalSeconds) {
@@ -131,26 +134,26 @@ export function formatUsd(value) {
 
 export function formatRelativeTime(value, now = Date.now()) {
   if (!value) {
-    return "기록 없음";
+    return t("common.noRecord");
   }
   const stamp = typeof value === "number" ? value : Date.parse(String(value));
   if (!Number.isFinite(stamp)) {
-    return "기록 없음";
+    return t("common.noRecord");
   }
   const diffMs = Math.max(0, now - stamp);
   if (diffMs < MINUTE_MS) {
-    return "방금 전";
+    return t("common.justNow");
   }
   const minutes = Math.floor(diffMs / MINUTE_MS);
   if (minutes < 60) {
-    return `${minutes}분 전`;
+    return t("common.minutesAgo", { n: minutes });
   }
   const hours = Math.floor(diffMs / HOUR_MS);
   if (hours < 24) {
-    return `${hours}시간 전`;
+    return t("common.hoursAgo", { n: hours });
   }
   const days = Math.floor(diffMs / DAY_MS);
-  return `${days}일 전`;
+  return t("common.daysAgo", { n: days });
 }
 
 export function formatLatency(latencyMs) {
@@ -170,12 +173,12 @@ export function maskProxy(proxyUrl) {
   try {
     const parsed = new URL(proxyUrl);
     if (!parsed.hostname) {
-      return "프록시 설정됨";
+      return t("proxy.configured");
     }
     const host = parsed.hostname.includes(":") ? `[${parsed.hostname}]` : parsed.hostname;
-    return `프록시 · ${host}${parsed.port ? `:${parsed.port}` : ""}`;
+    return t("proxy.label", { host: `${host}${parsed.port ? `:${parsed.port}` : ""}` });
   } catch {
-    return "프록시 설정됨";
+    return t("proxy.configured");
   }
 }
 
@@ -216,22 +219,22 @@ export function validateProxyInput(rawValue) {
 export function validateAliasInput(rawValue) {
   const trimmed = String(rawValue ?? "").trim();
   if (trimmed.length === 0) {
-    return { ok: false, value: "", message: "표시 이름을 입력하세요." };
+    return { ok: false, value: "", message: t("alias.required") };
   }
   if ([...trimmed].length > 40) {
-    return { ok: false, value: trimmed, message: "표시 이름은 40자 이하로 입력하세요." };
+    return { ok: false, value: trimmed, message: t("alias.tooLong") };
   }
   if (/[\p{Cc}\p{Cf}]/u.test(trimmed)) {
-    return { ok: false, value: trimmed, message: "이미 사용 중인 표시 이름입니다. 다른 이름을 입력하세요." };
+    return { ok: false, value: trimmed, message: t("alias.taken") };
   }
   return { ok: true, value: trimmed, message: "" };
 }
 
 export function strategyShort(strategy) {
-  if (strategy === "auto") return "자동";
-  if (strategy === "reset_drain") return "Reset-Drain";
-  if (strategy === "highest_remaining") return "잔여량 최대";
-  return "Fill-First";
+  if (strategy === "auto") return t("strategy.auto");
+  if (strategy === "reset_drain") return t("strategy.reset_drain");
+  if (strategy === "highest_remaining") return t("strategy.highest_remaining");
+  return t("strategy.fill_first");
 }
 
 export function isStrategyMono(strategy) {

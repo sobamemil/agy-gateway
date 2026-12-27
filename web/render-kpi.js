@@ -1,5 +1,6 @@
 import { store } from "./state.js";
 import { h, clear, sk } from "./dom.js";
+import { t } from "./i18n.js";
 import { computeAccountsKpi, computeCallsSummaryKpi, computeQuotaKpis, computeSavingsKpi } from "./view-models.js";
 
 function metric(label, valueText) {
@@ -11,9 +12,9 @@ function dualNode(h5, weekly, empty) {
   return h(
     "div",
     { class: `kpi__dual${empty ? " is-empty" : ""}` },
-    metric("5시간", pctText(h5)),
+    metric(t("quota.h5"), pctText(h5)),
     h("span", { class: "kpi__divider", "aria-hidden": "true" }),
-    metric("주간", pctText(weekly)),
+    metric(t("quota.weekly"), pctText(weekly)),
   );
 }
 
@@ -45,7 +46,7 @@ function renderAccountsKpi(valueSlot, footSlot) {
     (account) => account.status === "needs_login" || account.status === "tos_error" || account.status === "disabled",
   ).length;
   clear(valueSlot, kpi.value);
-  clear(footSlot, store.accounts.length === 0 ? "연결된 계정 없음" : `정상 ${okCount} · 일시정지 ${paused} · 사용 불가 ${unavailable}`);
+  clear(footSlot, store.accounts.length === 0 ? t("kpi.noAccounts") : t("kpi.accountsFootFull", { ok: okCount, paused, unavailable }));
 }
 
 function renderGeminiKpi(valueSlot, footSlot) {
@@ -63,11 +64,11 @@ function renderGeminiKpi(valueSlot, footSlot) {
     clear(valueSlot, dualNode(gemini.h5, gemini.weekly, false));
     const h5 = typeof gemini.h5 === "number" ? `${gemini.h5}%` : "–";
     const wk = typeof gemini.weekly === "number" ? `${gemini.weekly}%` : "–";
-    const claudeNote = claude.mode === "dual" && typeof claude.h5 === "number" ? ` · 3P ${claude.h5}%` : "";
-    clear(footSlot, `5시간 ${h5} · 주간 ${wk}${claudeNote}`);
+    const claudeNote = claude.mode === "dual" && typeof claude.h5 === "number" ? t("kpi.geminiFoot3p", { pct: `${claude.h5}%` }) : "";
+    clear(footSlot, `${t("kpi.geminiFoot", { h5, wk })}${claudeNote}`);
   } else {
     clear(valueSlot, dualNode(null, null, true));
-    clear(footSlot, "쿼터 정보 없음");
+    clear(footSlot, t("kpi.noQuota"));
   }
 }
 

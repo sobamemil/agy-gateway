@@ -2,6 +2,7 @@ import { h, clear, pill, makeButton, setBusy } from "./dom.js";
 import { copyButton } from "./copy.js";
 import { store, actions } from "./state.js";
 import { formatClock, formatLatency } from "./format.js";
+import { t } from "./i18n.js";
 
 const AGENT_NAME = "antigravity-pool";
 const SAMPLE_MODEL = "gemini-4-neon";
@@ -41,7 +42,7 @@ client = OpenAI(
 )
 res = client.chat.completions.create(
     model="${SAMPLE_MODEL}",
-    messages=[{"role": "user", "content": "안녕하세요"}],
+    messages=[{"role": "user", "content": "${t("clients.samplePrompt")}"}],
 )
 print(res.choices[0].message.content)`;
 }
@@ -52,7 +53,7 @@ function curlSnippet(baseUrl) {
   -H "Authorization: Bearer agy-local" \\
   -d '{
     "model": "${SAMPLE_MODEL}",
-    "messages": [{"role": "user", "content": "안녕하세요"}]
+    "messages": [{"role": "user", "content": "${t("clients.samplePrompt")}"}]
   }'`;
 }
 
@@ -65,7 +66,7 @@ function buildCopyField(label, value) {
       "div",
       { class: "field-row" },
       h("div", { class: "ro-field", title: value, text: value }),
-      copyButton({ label: "복사", getText: value, className: "copy-btn" }),
+      copyButton({ label: t("common.copy"), getText: value, className: "copy-btn" }),
     ),
   );
 }
@@ -78,7 +79,7 @@ function buildCodeBlock(label, code, tools = null) {
       "div",
       { class: "code-block__head" },
       h("span", { class: "code-block__label", text: label }),
-      h("div", { class: "code-block__tools" }, tools, copyButton({ label: "복사", getText: code, className: "code-copy" })),
+      h("div", { class: "code-block__tools" }, tools, copyButton({ label: t("common.copy"), getText: code, className: "code-copy" })),
     ),
     h("pre", { class: "code-block__body", tabindex: "0", text: code }),
   );
@@ -86,18 +87,18 @@ function buildCodeBlock(label, code, tools = null) {
 
 function resolveAuthPill() {
   if (store.authRequired === true) {
-    return pill("warn", "Bearer 인증 필요 (401)");
+    return pill("warn", t("clients.auth401"));
   }
   if (store.accessForbidden === true) {
-    return pill("danger", "접근 거부 (403)");
+    return pill("danger", t("clients.auth403"));
   }
   if (store.overview?.authEnabled === true) {
-    return pill("ok", "Bearer 인증 활성화");
+    return pill("ok", t("clients.authEnabled"));
   }
   if (store.overview?.authEnabled === false) {
-    return pill("pause", "로컬 전용 · 토큰 미설정");
+    return pill("pause", t("clients.authLocal"));
   }
-  return pill("wait", "인증 상태 확인 불가");
+  return pill("wait", t("clients.authUnknown"));
 }
 
 function buildEndpointTesterCard(baseUrl) {
@@ -106,17 +107,17 @@ function buildEndpointTesterCard(baseUrl) {
   const testBtn = makeButton({
     variant: "primary",
     iconName: "activity",
-    label: "연결 테스트",
+    label: t("clients.testBtn"),
     onClick: () => actions.runApiConnectionTest(),
     className: "tester-btn",
   });
   if (testState.state === "running") {
-    setBusy(testBtn, true, "점검 중…", "activity", "연결 테스트");
+    setBusy(testBtn, true, t("clients.testingBtn"), "activity", t("clients.testBtn"));
   }
   const models = Array.isArray(store.models) ? store.models : [];
   const modelChips = models.length > 0
     ? h("div", { class: "model-chips" }, models.map((m) => h("span", { class: "chip chip--model mono", text: m.id })))
-    : h("span", { class: "field-label", text: "활성 모델 목록을 불러오는 중입니다." });
+    : h("span", { class: "field-label", text: t("clients.modelsLoading") });
 
   const results = h("div", { class: "tester-results", role: "status", "aria-live": "polite" });
   if (testState.checks.length > 0) {
@@ -130,7 +131,7 @@ function buildEndpointTesterCard(baseUrl) {
           h(
             "div",
             { class: "check-item__main" },
-            pill(item.ok ? "ok" : "danger", item.ok ? "통과" : "실패"),
+            pill(item.ok ? "ok" : "danger", item.ok ? t("clients.pass") : t("clients.fail")),
             h("span", { class: "check-item__label mono", text: item.label }),
             h("span", { class: "check-item__detail", text: item.detail }),
           ),
@@ -140,7 +141,7 @@ function buildEndpointTesterCard(baseUrl) {
     );
     results.append(list);
     if (testState.ranAt) {
-      results.append(h("div", { class: "tester-time mono", text: `최근 점검 ${formatClock(testState.ranAt)}` }));
+      results.append(h("div", { class: "tester-time mono", text: t("clients.lastCheck", { time: formatClock(testState.ranAt) }) }));
     }
   }
 
@@ -150,15 +151,15 @@ function buildEndpointTesterCard(baseUrl) {
     h(
       "div",
       { class: "client-card__head" },
-      h("div", { class: "tester-card__title-group" }, h("h3", { class: "client-card__title", text: "실시간 엔드포인트 · 연결 점검" }), authPill),
+      h("div", { class: "tester-card__title-group" }, h("h3", { class: "client-card__title", text: t("clients.testerTitle") }), authPill),
       testBtn,
     ),
-    h("p", { class: "client-card__desc", text: "로컬 OpenAI 호환 엔드포인트와 모델 카탈로그, ACP 라우팅 응답 상태를 즉시 확인합니다." }),
+    h("p", { class: "client-card__desc", text: t("clients.testerDesc") }),
     h(
       "div",
       { class: "tester-grid" },
-      buildCopyField("OpenAI 호환 /v1 URL", `${baseUrl}/v1`),
-      h("div", {}, h("span", { class: "field-label", text: `활성 모델 (${models.length})` }), modelChips),
+      buildCopyField(t("clients.baseUrlLabel"), `${baseUrl}/v1`),
+      h("div", {}, h("span", { class: "field-label", text: t("clients.modelsLabel", { count: models.length }) }), modelChips),
     ),
     results,
   );
@@ -169,47 +170,22 @@ function buildOpenCodeCard(baseUrl) {
     "article",
     { class: "client-card" },
     h("div", { class: "client-card__head" }, h("h3", { class: "client-card__title", text: "OpenCode" })),
-    h("p", { class: "client-card__desc", text: "OpenAI 호환 사용자 지정 공급자로 등록해 이 게이트웨이를 사용합니다." }),
+    h("p", { class: "client-card__desc", text: t("clients.opencodeDesc") }),
   );
-  const content = h("div", { class: "client-card__content" }, buildCopyField("기본 URL", `${baseUrl}/v1`));
+  const content = h("div", { class: "client-card__content" }, buildCopyField(t("clients.baseUrlShort"), `${baseUrl}/v1`));
   content.append(buildCodeBlock("opencode.json", opencodeSnippet(baseUrl)));
   card.append(content);
   return card;
 }
 
 const PASEO_VIEW = {
-  ready: { pill: "ok", label: "연결됨", text: "게이트웨이 ACP 라우터가 정상 응답하며 antigravity-pool에서 바로 사용할 수 있습니다.", action: null },
-  loading: { pill: "wait", label: "확인 중", text: "Paseo ACP 상태를 확인하는 중입니다.", action: null },
-  no_accounts: {
-    pill: "warn",
-    label: "계정 필요",
-    text: "게이트웨이 ACP 라우터는 정상이나 등록된 계정이 없습니다. 대시보드에서 계정을 추가하세요.",
-    action: "상태 다시 확인",
-  },
-  busy: {
-    pill: "warn",
-    label: "대기 중",
-    text: "게이트웨이 ACP 라우터는 정상이나 현재 즉시 사용 가능한 계정이 없습니다. 계정 잔여량이나 쿨다운 상태를 확인하세요.",
-    action: "상태 다시 확인",
-  },
-  auth_required: {
-    pill: "warn",
-    label: "인증 필요",
-    text: "게이트웨이 Bearer 인증(401)이 필요합니다. 토큰 설정 후 다시 확인하세요.",
-    action: "다시 확인",
-  },
-  forbidden: {
-    pill: "danger",
-    label: "접근 거부",
-    text: "게이트웨이 접근이 거부되었습니다(403). Host 또는 Origin 설정을 확인하세요.",
-    action: "다시 확인",
-  },
-  error: {
-    pill: "danger",
-    label: "확인 불가",
-    text: "Paseo ACP 상태를 확인하지 못했습니다. 게이트웨이가 실행 중인지 확인한 뒤 다시 시도하세요.",
-    action: "다시 확인",
-  },
+  ready: { pill: "ok", labelKey: "clients.paseoReadyLabel", textKey: "clients.paseoReady", actionKey: null },
+  loading: { pill: "wait", labelKey: "chrome.checking", textKey: "clients.paseoLoading", actionKey: null },
+  no_accounts: { pill: "warn", labelKey: "clients.paseoNoAccountsLabel", textKey: "clients.paseoNoAccounts", actionKey: "clients.recheckStatus" },
+  busy: { pill: "warn", labelKey: "clients.paseoBusyLabel", textKey: "clients.paseoBusy", actionKey: "clients.recheckStatus" },
+  auth_required: { pill: "warn", labelKey: "clients.paseoAuthLabel", textKey: "clients.paseoAuth", actionKey: "clients.recheck" },
+  forbidden: { pill: "danger", labelKey: "clients.paseoForbiddenLabel", textKey: "clients.paseoForbidden", actionKey: "clients.recheck" },
+  error: { pill: "danger", labelKey: "clients.paseoErrorLabel", textKey: "clients.paseoError", actionKey: "clients.recheck" },
 };
 
 function buildPaseoCard() {
@@ -218,13 +194,13 @@ function buildPaseoCard() {
   const card = h(
     "article",
     { class: "client-card" },
-    h("div", { class: "client-card__head" }, h("h3", { class: "client-card__title", text: "Paseo ACP" }), pill(view.pill, view.label)),
-    h("p", { class: "client-card__desc", text: "Paseo에서 antigravity-pool 에이전트로 이 게이트웨이를 사용합니다." }),
+    h("div", { class: "client-card__head" }, h("h3", { class: "client-card__title", text: t("clients.paseoTitle") }), pill(view.pill, t(view.labelKey))),
+    h("p", { class: "client-card__desc", text: t("clients.paseoDesc") }),
   );
-  const content = h("div", { class: "client-card__content" }, buildCopyField("에이전트 이름", AGENT_NAME));
-  const status = h("div", { class: "paseo-status" }, h("div", { text: view.text }));
-  if (view.action) {
-    status.append(h("button", { type: "button", class: "btn btn--secondary paseo-status__action", text: view.action, onClick: () => actions.checkPaseo() }));
+  const content = h("div", { class: "client-card__content" }, buildCopyField(t("clients.agentName"), AGENT_NAME));
+  const status = h("div", { class: "paseo-status" }, h("div", { text: t(view.textKey) }));
+  if (view.actionKey) {
+    status.append(h("button", { type: "button", class: "btn btn--secondary paseo-status__action", text: t(view.actionKey), onClick: () => actions.checkPaseo() }));
   }
   content.append(status);
   card.append(content);
@@ -234,7 +210,7 @@ function buildPaseoCard() {
 function buildSdkCard(baseUrl) {
   const lang = store.clientLang === "curl" ? "curl" : "python";
   const snippet = lang === "curl" ? curlSnippet(baseUrl) : pythonSnippet(baseUrl);
-  const langSwitch = h("div", { class: "lang-switch", role: "group", "aria-label": "SDK 언어 선택" });
+  const langSwitch = h("div", { class: "lang-switch", role: "group", "aria-label": t("clients.sdkSwitchAria") });
   for (const option of [
     { key: "python", label: "Python" },
     { key: "curl", label: "curl" },
@@ -257,8 +233,8 @@ function buildSdkCard(baseUrl) {
   const card = h(
     "article",
     { class: "client-card client-card--wide" },
-    h("div", { class: "client-card__head" }, h("h3", { class: "client-card__title", text: "OpenAI SDK · Python / curl" })),
-    h("p", { class: "client-card__desc", text: "같은 주소를 OpenAI 클라이언트의 base_url로 지정합니다. 로컬 전용 환경에서는 예시 키를 그대로 사용합니다." }),
+    h("div", { class: "client-card__head" }, h("h3", { class: "client-card__title", text: t("clients.sdkTitle") })),
+    h("p", { class: "client-card__desc", text: t("clients.sdkDesc") }),
   );
   card.append(h("div", { class: "client-card__content" }, buildCodeBlock(lang === "curl" ? "curl" : "Python", snippet, langSwitch)));
   return card;

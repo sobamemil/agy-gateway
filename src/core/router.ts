@@ -383,6 +383,35 @@ function computeAutoScore(remaining: number, activeLoad: number, maxConcurrent: 
   return remaining * (0.65 + 0.35 * freeSlotRatio) + resetBonus;
 }
 
+interface AutoCandidateMetric {
+  readonly account: Account;
+  readonly remaining: number | null;
+  readonly activeLoad: number;
+  readonly soonResetMs: number | null;
+  readonly earliestResetMs: number | null;
+}
+
+function pickAutoBelowReserve(withMetrics: readonly AutoCandidateMetric[], bucket: ResolvedBucket): SelectionResult {
+  const knownPositive = withMetrics
+    .filter((entry): entry is AutoCandidateMetric & { remaining: number } => entry.remaining !== null && entry.remaining > 0)
+    .sort((left, right) =>
+      left.activeLoad - right.activeLoad ||
+      right.remaining - left.remaining ||
+      (left.earliestResetMs ?? Number.POSITIVE_INFINITY) - (right.earliestResetMs ?? Number.POSITIVE_INFINITY) ||
+      compareAccountOrder(left.account, right.account),
+    );
+  if (knownPositive.length > 0) {
+    return success(knownPositive[0].account, bucket, "auto_below_reserve", knownPositive[0].remaining);
+  }
+  const unknown = withMetrics
+    .filter((entry) => entry.remaining === null)
+    .sort((left, right) => left.activeLoad - right.activeLoad || compareAccountOrder(left.account, right.account));
+  if (unknown.length > 0) {
+    return success(unknown[0].account, bucket, "auto_unknown_quota", null);
+  }
+  return failure("all_exhausted", null);
+}
+
 function pickAuto(
   candidates: readonly Account[],
   bucket: ResolvedBucket,
@@ -393,7 +422,7 @@ function pickAuto(
 ): SelectionResult {
   const reserveFloor = clampPercent(reservePct);
   const maxConcurrent = Math.max(1, Math.floor(maxConcurrentPerAccount));
-  const withMetrics = candidates.map((account) => ({
+  const withMetrics: AutoCandidateMetric[] = candidates.map((account) => ({
     account,
     remaining: effectiveFor(account, bucket),
     activeLoad: Math.max(0, activeConcurrency.get(account.id) ?? 0),
@@ -401,10 +430,10 @@ function pickAuto(
     earliestResetMs: activeBucketResetRemainingMs(account, bucket, nowMs),
   }));
   const aboveReserve = withMetrics.filter(
-    (entry): entry is typeof entry & { remaining: number } => entry.remaining !== null && entry.remaining > 0 && entry.remaining >= reserveFloor,
+    (entry): entry is AutoCandidateMetric & { remaining: number } => entry.remaining !== null && entry.remaining > 0 && entry.remaining >= reserveFloor,
   );
   const expiring = aboveReserve
-    .filter((entry): entry is typeof entry & { soonResetMs: number } => entry.soonResetMs !== null)
+    .filter((entry): entry is AutoCandidateMetric & { remaining: number; soonResetMs: number } => entry.soonResetMs !== null)
     .sort((left, right) =>
       left.soonResetMs - right.soonResetMs || left.activeLoad - right.activeLoad || right.remaining - left.remaining || compareAccountOrder(left.account, right.account),
     );
@@ -422,10 +451,7 @@ function pickAuto(
       );
     return success(scored[0].account, bucket, "auto_balanced", scored[0].remaining);
   }
-  const ordered = [...withMetrics]
-    .sort((left, right) => left.activeLoad - right.activeLoad || compareAccountOrder(left.account, right.account))
-    .map((entry) => entry.account);
-  return pickBelowReserve(ordered, bucket, "auto_below_reserve", "auto_unknown_quota");
+  return pickAutoBelowReserve(withMetrics, bucket);
 }
 
 function pickByPolicy(input: RouterInput, candidates: readonly Account[], bucket: ResolvedBucket): SelectionResult {

@@ -236,7 +236,7 @@ test("auto falls back to below-reserve and unknown-quota tiers ordered by lower 
   const belowHighLoad = makeAccount(
     "below-busy",
     10,
-    makeQuota({ gemini5h: windowAt(8, 2 * HOUR_MS), geminiWeekly: windowAt(80, 72 * HOUR_MS) }),
+    makeQuota({ gemini5h: windowAt(9, 2 * HOUR_MS), geminiWeekly: windowAt(80, 72 * HOUR_MS) }),
   );
   const belowLowLoad = makeAccount(
     "below-idle",
@@ -254,6 +254,7 @@ test("auto falls back to below-reserve and unknown-quota tiers ordered by lower 
   if (belowPick.ok) {
     assert.equal(belowPick.account.id, "below-idle");
     assert.equal(belowPick.reason, "auto_below_reserve");
+    assert.equal(belowPick.effectiveRemainingPct, 8);
   }
 
   const unknownBusy = makeAccount("unknown-busy", 10, null);

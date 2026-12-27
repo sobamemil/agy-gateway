@@ -79,7 +79,7 @@ export interface GatewayStoreOptions {
 }
 
 export interface UsageRefreshPatch {
-  readonly status: AccountStatus;
+  readonly status?: AccountStatus;
   readonly statusReason: string | null;
   readonly quota?: QuotaSnapshot | null;
   readonly lastRefreshAt: string | null;
@@ -315,28 +315,47 @@ export class GatewayStore {
   saveUsageRefresh(id: string, patch: UsageRefreshPatch, nowIso: string = new Date().toISOString()): Account | null {
     const hasQuota = patch.quota !== undefined ? 1 : 0;
     const quotaJson = patch.quota === undefined || patch.quota === null ? null : JSON.stringify(patch.quota);
-    const result = this.db
-      .prepare(
-        `UPDATE accounts SET
-          quota_json = CASE WHEN ? = 1 THEN ? ELSE quota_json END,
-          last_refresh_at = ?,
-          status = CASE WHEN status IN ('paused', 'disabled', 'tos_error') THEN status ELSE ? END,
-          status_reason = CASE WHEN status IN ('paused', 'disabled', 'tos_error') THEN status_reason ELSE ? END,
-          last_error = CASE WHEN status IN ('paused', 'disabled', 'tos_error') THEN last_error ELSE ? END,
-          updated_at = CASE WHEN status IN ('paused', 'disabled', 'tos_error') THEN updated_at ELSE ? END
-        WHERE id = ?`,
-      )
-      .run(
-        hasQuota,
-        quotaJson,
-        patch.lastRefreshAt,
-        patch.status,
-        patch.statusReason,
-        patch.lastError === null ? null : redactAndTrim(patch.lastError, 1000),
-        nowIso,
-        id,
-      );
-    return result.changes === 0 ? null : this.getAccount(id);
+    const nextStatus = patch.status ?? null;
+    const nextError = patch.lastError === null ? null : redactAndTrim(patch.lastError, 1000);
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = this.db
+        .prepare(
+          `UPDATE accounts SET
+            quota_json = CASE WHEN ? = 1 THEN ? ELSE quota_json END,
+            last_refresh_at = ?,
+            status = CASE
+              WHEN status IN ('paused', 'disabled', 'tos_error') THEN status
+              WHEN ? IS NULL THEN status
+              ELSE ?
+            END,
+            status_reason = CASE
+              WHEN status IN ('paused', 'disabled', 'tos_error') THEN status_reason
+              WHEN ? IS NULL AND status != 'ok' THEN status_reason
+              ELSE ?
+            END,
+            last_error = CASE WHEN status IN ('paused', 'disabled', 'tos_error') THEN last_error ELSE ? END,
+            updated_at = CASE WHEN status IN ('paused', 'disabled', 'tos_error') THEN updated_at ELSE ? END
+          WHERE id = ?`,
+        )
+        .run(
+          hasQuota,
+          quotaJson,
+          patch.lastRefreshAt,
+          nextStatus,
+          nextStatus,
+          nextStatus,
+          patch.statusReason,
+          nextError,
+          nowIso,
+          id,
+        );
+      this.db.exec("COMMIT");
+      return result.changes === 0 ? null : this.getAccount(id);
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
   }
 
   deleteAccount(id: string): boolean {

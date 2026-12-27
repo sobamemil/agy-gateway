@@ -172,7 +172,7 @@ function applyOverview(overview) {
   }
   const changed = JSON.stringify(overview.settings) !== JSON.stringify(store.settings);
   store.settings = overview.settings;
-  if (!store.settingsDirty && store.settingsLoaded) {
+  if (!store.settingsDirty && store.settingsLoaded && (changed || !store.draft)) {
     store.draft = draftFromSettings(store.settings);
   }
   return changed;

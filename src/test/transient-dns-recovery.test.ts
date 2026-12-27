@@ -48,6 +48,8 @@ test("classifyAgyError classifies DNS and transport failures as transient even w
     "invalid credentials",
     "invalid_grant: token has been revoked",
     "token expired",
+    "401 invalid credentials: EOF",
+    "not signed in: request timed out",
   ];
   for (const sample of authSamples) {
     const result = classifyAgyError(sample, 1);
@@ -131,6 +133,71 @@ test("AccountRefresher preserves account status on transient or rate_limit login
     nextLogin = { loggedIn: false, exitCode: 1, kind: "transient", summary: "dial tcp timeout" };
     await refresher.refreshAccount("acc-ok");
     assert.equal(store.getAccount("acc-ok")?.status, "needs_login");
+  } finally {
+    store.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("concurrent transient refresh failure does not overwrite needs_login written while login check was pending", async () => {
+  const root = mkdtempSync(join(tmpdir(), "agy-gateway-dns-race-"));
+  const store = new GatewayStore({ dbPath: join(root, "state.db") });
+  const parsed = parseUsageJson(JSON.stringify(REAL_USAGE_PAYLOAD), NOW_MS);
+  if (!parsed.ok) {
+    throw new Error(parsed.error);
+  }
+  const loginGate = Promise.withResolvers<LoginStatusResult>();
+  let usageResult: UsageFetchResult = { ok: false, kind: "transient", error: "dial tcp: no such host" };
+  const runner: LoginRunnerLike = {
+    binary: "/fake/agy",
+    checkLoginStatus: () => loginGate.promise,
+    fetchUsage: () => Promise.resolve(usageResult),
+  };
+  const refresher = new AccountRefresher(store, runner, () => NOW_MS);
+  try {
+    store.addAccount({
+      id: "acc-race",
+      alias: "race-acc",
+      mode: "isolated",
+      homePath: join(root, "accounts", "race"),
+      proxyUrl: null,
+      status: "ok",
+      statusReason: null,
+      quota: parsed.snapshot,
+      createdAt: new Date(NOW_MS).toISOString(),
+    });
+    const pending = refresher.refreshAccount("acc-race");
+    store.updateAccount(
+      "acc-race",
+      { status: "needs_login", statusReason: "Genuine 401 from chat", lastError: "401 login required" },
+      new Date(NOW_MS + 500).toISOString(),
+    );
+    loginGate.resolve({ loggedIn: false, exitCode: 1, kind: "transient", summary: "dial tcp: no such host" });
+    await pending;
+    const afterLoginRace = store.getAccount("acc-race");
+    assert.equal(afterLoginRace?.status, "needs_login");
+    assert.equal(afterLoginRace?.statusReason, "Genuine 401 from chat");
+
+    const usageGate = Promise.withResolvers<UsageFetchResult>();
+    const usageRunner: LoginRunnerLike = {
+      binary: "/fake/agy",
+      checkLoginStatus: () => Promise.resolve({ loggedIn: true, exitCode: 0, summary: "Signed in." }),
+      fetchUsage: () => usageGate.promise,
+    };
+    const usageRefresher = new AccountRefresher(store, usageRunner, () => NOW_MS + 1000);
+    store.updateAccount("acc-race", { status: "ok", statusReason: null }, new Date(NOW_MS + 800).toISOString());
+    const pendingUsage = usageRefresher.refreshAccount("acc-race");
+    store.updateAccount(
+      "acc-race",
+      { status: "needs_login", statusReason: "401 during usage", lastError: "401 login required" },
+      new Date(NOW_MS + 900).toISOString(),
+    );
+    usageResult = { ok: false, kind: "rate_limit", error: "429 too many requests" };
+    usageGate.resolve(usageResult);
+    await pendingUsage;
+    const afterUsageRace = store.getAccount("acc-race");
+    assert.equal(afterUsageRace?.status, "needs_login");
+    assert.equal(afterUsageRace?.statusReason, "401 during usage");
   } finally {
     store.close();
     rmSync(root, { recursive: true, force: true });

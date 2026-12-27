@@ -13,7 +13,7 @@ function isProtectedStatus(status: AccountStatus): boolean {
   return status === "paused" || status === "disabled" || status === "tos_error";
 }
 
-function statusAfterUsageFailure(currentStatus: AccountStatus, kind: AgyErrorKind): AccountStatus {
+function statusAfterUsageFailure(currentStatus: AccountStatus, kind: AgyErrorKind): AccountStatus | undefined {
   if (isProtectedStatus(currentStatus)) {
     return currentStatus;
   }
@@ -26,7 +26,9 @@ function statusAfterUsageFailure(currentStatus: AccountStatus, kind: AgyErrorKin
       return "tos_error";
     }
     case "rate_limit":
-    case "transient":
+    case "transient": {
+      return undefined;
+    }
     case "unknown": {
       return currentStatus === "needs_login" ? currentStatus : "ok";
     }
@@ -37,7 +39,7 @@ function statusAfterSuccess(currentStatus: AccountStatus): AccountStatus {
   return isProtectedStatus(currentStatus) ? currentStatus : "ok";
 }
 
-function statusAfterLoginFailure(currentStatus: AccountStatus, kind?: AgyErrorKind): AccountStatus {
+function statusAfterLoginFailure(currentStatus: AccountStatus, kind?: AgyErrorKind): AccountStatus | undefined {
   if (isProtectedStatus(currentStatus)) {
     return currentStatus;
   }
@@ -45,7 +47,7 @@ function statusAfterLoginFailure(currentStatus: AccountStatus, kind?: AgyErrorKi
     return "tos_error";
   }
   if (kind === "transient" || kind === "rate_limit") {
-    return currentStatus;
+    return undefined;
   }
   return "needs_login";
 }

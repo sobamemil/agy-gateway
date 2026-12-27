@@ -266,7 +266,7 @@ h1, h2, h3, p { margin: 0; }
 .settings-auto-card__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .settings-auto-card__heading, .settings-auto-card__status { display: flex; align-items: center; gap: 8px; }
 .settings-auto-card__title { font-size: 15px; line-height: 22px; font-weight: var(--fw-semibold); letter-spacing: -0.01em; color: var(--text-1); }
-.settings-auto-card__desc { margin-top: 8px; font-size: 13px; line-height: 19px; color: var(--text-2); word-break: keep-all; }
+.settings-auto-card__desc { margin-top: 8px; font-size: 13px; line-height: 19px; color: var(--text-2); word-break: keep-all; } .settings-auto-card__note { margin-top: 8px; font-size: 12px; line-height: 17px; color: var(--warn-text); word-break: keep-all; }
 .settings-auto-list { margin: 16px 0 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface-inset); overflow: hidden; }
 .settings-auto-list__item { padding: 12px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .settings-auto-list__item + .settings-auto-list__item { border-left: 1px solid var(--line); }

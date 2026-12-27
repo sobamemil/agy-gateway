@@ -58,14 +58,9 @@ export function draftFromSettings(settings) {
 
 export function validateSettingsField(field, rawValue) {
   const raw = String(rawValue ?? "").trim();
-  if (!/^-?\d+$/.test(raw)) {
-    return field.error;
-  }
+  if (!/^-?\d+$/.test(raw)) return field.error;
   const value = Number.parseInt(raw, 10);
-  if (value < field.min || value > field.max) {
-    return field.error;
-  }
-  return "";
+  return value < field.min || value > field.max ? field.error : "";
 }
 
 export function validateSettingsDraft(draft) {
@@ -99,92 +94,85 @@ function draftState() {
   let dirty = normalizeStrategy(draft.strategy) !== normalizeStrategy(saved.strategy);
   for (const field of NUMBER_FIELDS) {
     const raw = String(draft[field.key] ?? "").trim();
-    if (raw !== String(DEFAULT_SETTINGS[field.key])) {
-      differs = true;
-    }
-    if (raw !== String(saved[field.key] ?? DEFAULT_SETTINGS[field.key])) {
-      dirty = true;
-    }
+    if (raw !== String(DEFAULT_SETTINGS[field.key])) differs = true;
+    if (raw !== String(saved[field.key] ?? DEFAULT_SETTINGS[field.key])) dirty = true;
   }
   for (const field of TOGGLE_FIELDS) {
     const current = Boolean(draft[field.key]);
-    if (current !== toggleValue(DEFAULT_SETTINGS, field.key)) {
-      differs = true;
-    }
-    if (current !== toggleValue(saved, field.key)) {
-      dirty = true;
-    }
+    if (current !== toggleValue(DEFAULT_SETTINGS, field.key)) differs = true;
+    if (current !== toggleValue(saved, field.key)) dirty = true;
   }
   const validation = validateSettingsDraft(draft);
   return { saved, draft, differs, dirty, valid: validation.valid, errors: validation.errors };
+}
+
+function heroViewModel(savedStrategy, draftStrategy) {
+  const savedAuto = savedStrategy === "auto";
+  const draftAuto = draftStrategy === "auto";
+  if (savedAuto && draftAuto) return { active: true, kind: "ok", label: "적용 중", note: "", showSwitch: false };
+  if (savedAuto && !draftAuto) return { active: false, kind: "wait", label: "변경 대기", note: "변경 사항을 저장하면 수동 설정이 적용됩니다.", showSwitch: true };
+  if (!savedAuto && draftAuto) return { active: false, kind: "wait", label: "변경 대기", note: "변경 사항을 저장하면 자동 최적화가 적용됩니다.", showSwitch: false };
+  return { active: false, kind: "wait", label: "수동 설정 적용 중", note: "", showSwitch: true };
+}
+
+function paintHero(heroRefs, state, saving) {
+  const view = heroViewModel(normalizeStrategy(state.saved.strategy), normalizeStrategy(state.draft.strategy));
+  heroRefs.card.className = `settings-auto-card${view.active ? " is-active" : " is-manual"}`;
+  clear(heroRefs.pillSlot, pill(view.kind, view.label));
+  heroRefs.switchButton.hidden = !view.showSwitch;
+  heroRefs.switchButton.disabled = saving;
+  heroRefs.note.textContent = view.note;
+  heroRefs.note.hidden = !view.note;
 }
 
 function buildSkeleton() {
   return h(
     "div",
     { class: "settings-panel", "aria-busy": "true" },
-    h(
-      "div",
-      { class: "settings-skeleton" },
-      sk(120, 16),
-      sk("100%", 36),
-      sk("100%", 56, 8),
-      h("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: "16px" } }, sk(100, 14), sk(120, 14)),
-    ),
+    h("div", { class: "settings-skeleton" }, sk(120, 16), sk("100%", 36), sk("100%", 56, 8)),
   );
 }
 
-function switchToAuto(state) {
-  if (store.saving || state.draft.strategy === "auto") {
-    return;
-  }
-  state.draft.strategy = "auto";
+function switchToAuto() {
+  if (store.saving || !store.draft || normalizeStrategy(store.draft.strategy) === "auto") return;
+  store.draft.strategy = "auto";
   store.savedAt = null;
   store.saveError = false;
-  actions.renderSettings();
+  actions.updateSettingsUi();
 }
 
 function buildAutoHeroCard(state, saving) {
-  const isAuto = normalizeStrategy(state.draft.strategy) === "auto";
-  const badgeSlot = h(
-    "div",
-    { class: "settings-auto-card__status" },
-    isAuto ? pill("ok", "적용 중") : pill("wait", "수동 모드"),
-  );
-  if (!isAuto) {
-    const resetAuto = makeButton({
-      variant: "ghost",
-      label: "자동 최적화로 전환",
-      onClick: () => switchToAuto(state),
-      className: "settings-auto-switch",
-    });
-    resetAuto.disabled = saving;
-    badgeSlot.append(resetAuto);
-  }
+  const pillSlot = h("span", { class: "settings-auto-card__pill" });
+  const switchButton = makeButton({
+    variant: "ghost",
+    label: "자동 최적화로 전환",
+    onClick: () => switchToAuto(),
+    className: "settings-auto-switch",
+  });
+  const note = h("p", { class: "settings-auto-card__note" });
   const list = h(
     "ul",
     { class: "settings-auto-list" },
     AUTO_HIGHLIGHTS.map((item) =>
-      h(
-        "li",
-        { class: "settings-auto-list__item" },
-        h("span", { class: "settings-auto-list__title", text: item.title }),
-        h("span", { class: "settings-auto-list__desc", text: item.desc }),
-      ),
+      h("li", { class: "settings-auto-list__item" }, h("span", { class: "settings-auto-list__title", text: item.title }), h("span", { class: "settings-auto-list__desc", text: item.desc })),
     ),
   );
-  return h(
+  const card = h(
     "section",
-    { class: `settings-auto-card${isAuto ? " is-active" : " is-manual"}`, "aria-labelledby": "settings-auto-title" },
+    { class: "settings-auto-card", "aria-labelledby": "settings-auto-title" },
     h(
       "div",
       { class: "settings-auto-card__head" },
       h("div", { class: "settings-auto-card__heading" }, h("h3", { class: "settings-auto-card__title", id: "settings-auto-title", text: "자동 최적화" })),
-      badgeSlot,
+      h("div", { class: "settings-auto-card__status" }, pillSlot, switchButton),
     ),
     h("p", { class: "settings-auto-card__desc", text: AUTO_DESC }),
+    note,
     list,
   );
+  const heroRefs = { card, pillSlot, switchButton, note };
+  paintHero(heroRefs, state, saving);
+  return heroRefs;
 }
 
 function buildRadioRow(option, selected, disabled) {
@@ -205,42 +193,36 @@ function buildRadioRow(option, selected, disabled) {
 }
 
 function buildStrategyGroup(state, saving, toggleBuilder) {
-  const entries = STRATEGY_OPTIONS.map((option) => ({ option, ...buildRadioRow(option, state.draft.strategy === option.value, saving) }));
+  const current = normalizeStrategy(state.draft.strategy);
+  const entries = STRATEGY_OPTIONS.map((option) => ({ option, ...buildRadioRow(option, current === option.value, saving) }));
   const group = h("div", { class: "radio-group" });
   const onChange = (value) => {
-    if (state.draft.strategy === value) {
-      return;
-    }
-    state.draft.strategy = value;
+    if (!store.draft || normalizeStrategy(store.draft.strategy) === value) return;
+    store.draft.strategy = value;
     store.savedAt = null;
     store.saveError = false;
-    actions.renderSettings();
+    actions.updateSettingsUi();
   };
   for (const entry of entries) {
     entry.input.addEventListener("change", () => onChange(entry.option.value));
     group.append(entry.row);
   }
   const routingRow = toggleBuilder(TOGGLE_FIELDS[0], state, saving);
-  return h(
+  const node = h(
     "div",
     { class: "settings-group", role: "group", "aria-labelledby": "settings-group-strategy" },
     h("h3", { class: "settings-group__head", id: "settings-group-strategy", text: "분배 방식" }),
     group,
     h("div", { class: "settings-group__rows" }, routingRow),
   );
+  return { node, radioEntries: entries };
 }
 
 function buildToggleRow(field, state, saving) {
   const checked = Boolean(state.draft[field.key]);
   const input = h("input", { type: "checkbox", role: "switch", id: `setting-${field.key}`, class: "toggle__input", checked, disabled: saving });
   const stateLabel = h("span", { class: "toggle__state", text: checked ? "켜짐" : "꺼짐" });
-  const control = h(
-    "label",
-    { class: "toggle", for: `setting-${field.key}` },
-    input,
-    h("span", { class: "toggle__track", "aria-hidden": "true" }, h("span", { class: "toggle__thumb" })),
-    stateLabel,
-  );
+  const control = h("label", { class: "toggle", for: `setting-${field.key}` }, input, h("span", { class: "toggle__track", "aria-hidden": "true" }, h("span", { class: "toggle__thumb" })), stateLabel);
   const row = h(
     "div",
     { class: `settings-row toggle-row${checked ? " is-checked" : ""}` },
@@ -248,6 +230,7 @@ function buildToggleRow(field, state, saving) {
     control,
   );
   input.addEventListener("change", () => {
+    if (!store.draft) return;
     store.draft[field.key] = input.checked;
     store.savedAt = null;
     store.saveError = false;
@@ -277,18 +260,12 @@ function buildNumberRow(field, state, saving, handlers) {
     input.setAttribute("aria-invalid", "true");
   }
   const errorNode = h("div", { class: "num-field__error", id: `setting-${field.key}-error`, text: errorText, hidden: !errorText });
-  const wrap = h(
-    "div",
-    { class: "num-wrap" },
-    h("div", { class: "num-field" }, input, h("span", { class: "num-field__suffix", "aria-hidden": "true", text: field.suffix })),
-    errorNode,
-  );
   handlers.push({ field, input, errorNode });
   return h(
     "div",
     { class: "settings-row" },
     h("div", {}, h("label", { class: "settings-row__label", for: `setting-${field.key}`, text: field.label }), h("div", { class: "settings-row__helper", text: field.helper })),
-    wrap,
+    h("div", { class: "num-wrap" }, h("div", { class: "num-field" }, input, h("span", { class: "num-field__suffix", "aria-hidden": "true", text: field.suffix })), errorNode),
   );
 }
 
@@ -296,18 +273,12 @@ function paintFieldError(entry, message) {
   entry.errorNode.textContent = message;
   entry.errorNode.hidden = !message;
   entry.input.classList.toggle("is-invalid", Boolean(message));
-  if (message) {
-    entry.input.setAttribute("aria-invalid", "true");
-  } else {
-    entry.input.removeAttribute("aria-invalid");
-  }
+  if (message) entry.input.setAttribute("aria-invalid", "true");
+  else entry.input.removeAttribute("aria-invalid");
 }
 
 function paintFeedback(feedback, state) {
-  if (store.saving) {
-    clear(feedback);
-    return;
-  }
+  if (store.saving) { clear(feedback); return; }
   if (state.dirty && state.valid) {
     feedback.className = "settings-feedback settings-feedback--warn";
     clear(feedback, "저장되지 않은 변경 사항");
@@ -322,12 +293,18 @@ function paintFeedback(feedback, state) {
   clear(feedback);
 }
 
-function createUiRefs(fields, saveButton, resetButton, feedback, advancedStatus, panel) {
-  const refs = { fields, saveButton, resetButton, feedback, advancedStatus, panel };
+function createUiRefs(refs) {
   actions.updateSettingsUi = () => {
     const state = draftState();
+    const strategy = normalizeStrategy(state.draft.strategy);
     store.settingsDirty = state.dirty;
     store.settingsInvalid = !state.valid;
+    for (const entry of refs.radioEntries) {
+      const selected = entry.option.value === strategy;
+      entry.row.classList.toggle("is-selected", selected);
+      if (entry.input.checked !== selected) entry.input.checked = selected;
+    }
+    paintHero(refs.heroRefs, state, store.saving);
     refs.saveButton.disabled = store.saving || !state.dirty || !state.valid;
     refs.resetButton.classList.toggle("is-placeholder", !state.differs);
     refs.resetButton.disabled = store.saving;
@@ -343,52 +320,33 @@ function rowsForGroup(groupKey) {
   return NUMBER_FIELDS.filter((field) => field.group === groupKey);
 }
 
-function buildOptimizeRows(state, saving, fields) {
-  return [
-    buildToggleRow(TOGGLE_FIELDS[1], state, saving),
-    buildNumberRow(rowsForGroup("optimize")[0], state, saving, fields),
-    buildToggleRow(TOGGLE_FIELDS[2], state, saving),
-    buildNumberRow(rowsForGroup("optimize")[1], state, saving, fields),
-  ];
-}
-
 function buildAdvancedSection(state, saving, fields) {
-  const toggleBuilder = (field, currentState, busy) => buildToggleRow(field, currentState, busy);
-  const strategyGroup = buildStrategyGroup(state, saving, toggleBuilder);
+  const strategy = buildStrategyGroup(state, saving, (field, cur, busy) => buildToggleRow(field, cur, busy));
   const protectionRows = rowsForGroup("protect").map((field) => buildNumberRow(field, state, saving, fields));
-  const optimizeRows = buildOptimizeRows(state, saving, fields);
+  const optimize = rowsForGroup("optimize");
+  const optimizeRows = [buildToggleRow(TOGGLE_FIELDS[1], state, saving), buildNumberRow(optimize[0], state, saving, fields), buildToggleRow(TOGGLE_FIELDS[2], state, saving), buildNumberRow(optimize[1], state, saving, fields)];
   const refreshRow = buildNumberRow(rowsForGroup("refresh")[0], state, saving, fields);
-  const statusNode = h("span", {
-    class: `settings-advanced__status${state.differs ? " is-custom" : ""}`,
-    text: state.differs ? "사용자 지정 적용 중" : "기본값 사용 중",
-  });
+  const statusNode = h("span", { class: `settings-advanced__status${state.differs ? " is-custom" : ""}`, text: state.differs ? "사용자 지정 적용 중" : "기본값 사용 중" });
   const isOpen = store.settingsAdvancedOpen === null ? state.differs : Boolean(store.settingsAdvancedOpen);
   const details = h(
     "details",
     { class: "settings-advanced", open: isOpen },
-    h(
-      "summary",
-      { class: "settings-advanced__summary" },
-      h("span", { class: "settings-advanced__title" }, icon("chevron-right", 14), h("span", { text: "고급 설정" })),
-      statusNode,
-    ),
+    h("summary", { class: "settings-advanced__summary" }, h("span", { class: "settings-advanced__title" }, icon("chevron-right", 14), h("span", { text: "고급 설정" })), statusNode),
     h(
       "div",
       { class: "settings-advanced__body" },
-      strategyGroup,
+      strategy.node,
       h("div", { class: "settings-group", role: "group", "aria-labelledby": "settings-group-protect" }, h("h3", { class: "settings-group__head", id: "settings-group-protect", text: "보호 및 제한" }), h("div", { class: "settings-group__rows" }, protectionRows)),
       h("div", { class: "settings-group", role: "group", "aria-labelledby": "settings-group-optimize" }, h("h3", { class: "settings-group__head", id: "settings-group-optimize", text: "호출 최적화" }), h("div", { class: "settings-group__rows" }, optimizeRows)),
       h("div", { class: "settings-group", role: "group", "aria-labelledby": "settings-group-refresh" }, h("h3", { class: "settings-group__head", id: "settings-group-refresh", text: "자동 갱신" }), h("div", { class: "settings-group__rows" }, refreshRow)),
     ),
   );
-  details.addEventListener("toggle", () => {
-    store.settingsAdvancedOpen = details.open;
-  });
-  return { details, statusNode };
+  details.addEventListener("toggle", () => { store.settingsAdvancedOpen = details.open; });
+  return { details, statusNode, radioEntries: strategy.radioEntries };
 }
 
 function buildPanelDom(state, saving, fields) {
-  const autoHero = buildAutoHeroCard(state, saving);
+  const heroRefs = buildAutoHeroCard(state, saving);
   const advanced = buildAdvancedSection(state, saving, fields);
   const resetButton = makeButton({ variant: "ghost", label: "기본값으로 되돌리기", onClick: () => actions.resetSettingsDraft(), className: "settings-reset" });
   resetButton.classList.toggle("is-placeholder", !state.differs);
@@ -396,9 +354,7 @@ function buildPanelDom(state, saving, fields) {
   const feedback = h("span", { class: "settings-feedback", role: "status", "aria-live": "polite" });
   const saveButton = makeButton({ variant: "primary", label: "변경 사항 저장", onClick: () => actions.saveSettings(), className: "settings-save" });
   saveButton.disabled = saving || !state.dirty || !state.valid;
-  if (saving) {
-    setBusy(saveButton, true, "저장 중…", null, "변경 사항 저장");
-  }
+  if (saving) setBusy(saveButton, true, "저장 중…", null, "변경 사항 저장");
   const bannerSlot = h("div", { class: "settings-banner" });
   if (store.saveError) {
     bannerSlot.append(buildBanner({ kind: "error", text: "설정을 저장하지 못했습니다. 잠시 후 다시 시도하세요.", actionLabel: "다시 시도", onAction: () => actions.saveSettings() }));
@@ -406,20 +362,19 @@ function buildPanelDom(state, saving, fields) {
   const panel = h(
     "div",
     { class: "settings-panel" },
-    autoHero,
+    heroRefs.card,
     advanced.details,
     bannerSlot,
     h("div", { class: "settings-footer" }, resetButton, h("div", { class: "settings-footer__end" }, feedback, saveButton)),
   );
-  if (saving) {
-    panel.setAttribute("aria-busy", "true");
-  }
-  return { panel, resetButton, feedback, saveButton, advancedStatus: advanced.statusNode };
+  if (saving) panel.setAttribute("aria-busy", "true");
+  return { panel, resetButton, feedback, saveButton, advancedStatus: advanced.statusNode, heroRefs, radioEntries: advanced.radioEntries };
 }
 
 function wireFieldEvents(fields) {
   for (const entry of fields) {
     entry.input.addEventListener("input", () => {
+      if (!store.draft) return;
       store.draft[entry.field.key] = entry.input.value;
       store.savedAt = null;
       store.saveError = false;
@@ -440,44 +395,26 @@ function wireFieldEvents(fields) {
 
 export function renderSettings() {
   const slot = document.getElementById("settings-slot");
-  if (!slot) {
-    return;
-  }
+  if (!slot) return;
   if (!store.settingsLoaded) {
     store.settingsDirty = false;
     actions.updateTabDot();
     if (store.settingsError) {
-      clear(
-        slot,
-        h(
-          "div",
-          { class: "settings-panel" },
-          emptyBlock({
-            title: "설정을 불러오지 못했습니다",
-            body: "게이트웨이 연결을 확인한 뒤 다시 시도하세요.",
-            actionLabel: "다시 불러오기",
-            onAction: () => actions.reloadSettings(),
-            iconName: "alert",
-          }),
-        ),
-      );
+      clear(slot, h("div", { class: "settings-panel" }, emptyBlock({ title: "설정을 불러오지 못했습니다", body: "게이트웨이 연결을 확인한 뒤 다시 시도하세요.", actionLabel: "다시 불러오기", onAction: () => actions.reloadSettings(), iconName: "alert" })));
       return;
     }
     clear(slot, buildSkeleton());
     return;
   }
-  if (!store.draft) {
-    store.draft = draftFromSettings(store.settings);
-  }
+  if (!store.draft) store.draft = draftFromSettings(store.settings);
   const state = draftState();
-  const saving = Boolean(store.saving);
   const fields = [];
-  const { panel, resetButton, feedback, saveButton, advancedStatus } = buildPanelDom(state, saving, fields);
-  clear(slot, panel);
-  createUiRefs(fields, saveButton, resetButton, feedback, advancedStatus, panel);
+  const refs = buildPanelDom(state, Boolean(store.saving), fields);
+  clear(slot, refs.panel);
+  createUiRefs({ fields, ...refs });
   wireFieldEvents(fields);
   store.settingsDirty = state.dirty;
   store.settingsInvalid = !state.valid;
-  paintFeedback(feedback, state);
+  paintFeedback(refs.feedback, state);
   actions.updateTabDot();
 }

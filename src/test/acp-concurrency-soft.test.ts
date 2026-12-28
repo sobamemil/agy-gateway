@@ -148,3 +148,34 @@ test("the client restores an expired idle session without reopening a completed 
   assert.equal(tracker.total(31 * 60_000), 0);
   assert.equal(tracker.sessionSnapshot(31 * 60_000).size, 0);
 });
+
+test("a repeated turn_start renews only the owner's turn after a lost turn_end", () => {
+  const tracker = new ConcurrencyTracker();
+  const minute = 60_000;
+  const key = "acp-turn:tab";
+  tracker.beginSession("tab", "alpha", 0);
+  tracker.begin(key, "alpha", 0, { kind: "acp", pid: process.pid });
+  assert.ok(tracker.touchSession("tab", "alpha", 29 * minute));
+  tracker.begin(key, "alpha", 29 * minute, { kind: "acp" });
+  assert.equal(tracker.total(31 * minute), 1);
+  assert.equal(tracker.accountIdOf(key, 31 * minute), "alpha");
+  assert.ok(tracker.touchSession("tab", "alpha", 50 * minute));
+  assert.equal(tracker.begin(key, "beta", 50 * minute, { kind: "acp" }), false);
+  assert.equal(tracker.accountIdOf(key, 58 * minute), "alpha");
+  assert.equal(tracker.total(60 * minute), 0);
+  assert.equal(tracker.sessionAccountIdOf("tab", 60 * minute), "alpha");
+});
+
+test("repeated turn_start replaces a supplied PID and keeps it when omitted", async () => {
+  const tracker = new ConcurrencyTracker();
+  const child = spawn(process.execPath, ["-e", "process.stdin.resume()"]);
+  const closed = once(child, "close");
+  const key = "acp-turn:pid";
+  tracker.begin(key, "alpha", 0, { pid: process.pid });
+  tracker.begin(key, "alpha", 1, { pid: child.pid });
+  tracker.begin(key, "alpha", 2);
+  child.stdin.end();
+  await closed;
+  assert.ok(child.pid);
+  assert.equal(tracker.total(3), 0);
+});

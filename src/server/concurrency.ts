@@ -23,11 +23,15 @@ export interface ConcurrencyBeginOptions {
   readonly ttlMs?: number;
 }
 
+function validPid(pid: number | null | undefined): number | null {
+  return typeof pid === "number" && Number.isInteger(pid) && pid > 0 ? pid : null;
+}
+
 function lease(accountId: string, startedAtMs: number, options: ConcurrencyBeginOptions, defaultTtl: number): Lease {
   const { pid, ttlMs } = options;
   return {
     accountId, startedAtMs,
-    pid: typeof pid === "number" && Number.isInteger(pid) && pid > 0 ? pid : null,
+    pid: validPid(pid),
     ttlMs: ttlMs !== undefined && Number.isFinite(ttlMs) && ttlMs >= 1 ? Math.floor(ttlMs) : defaultTtl,
   };
 }
@@ -56,7 +60,14 @@ export class ConcurrencyTracker {
   private readonly completed = new Map<string, number>();
 
   begin(key: string, accountId: string, nowMs = Date.now(), options: ConcurrencyBeginOptions = {}): boolean {
-    if (this.entries.has(key) || this.completed.has(key) || this.sessions.has(key)) {
+    const existing = this.entries.get(key);
+    if (existing) {
+      if (key.startsWith("acp-turn:") && existing.kind === "acp_turn" && existing.accountId === accountId) {
+        this.refreshTurn(key, existing, nowMs, options.pid);
+      }
+      return false;
+    }
+    if (this.completed.has(key) || this.sessions.has(key)) {
       return false;
     }
     const isAcp = options.kind === "acp" || options.kind === "acp_turn" ||
@@ -64,6 +75,11 @@ export class ConcurrencyTracker {
     const entry = lease(accountId, nowMs, options, isAcp ? ACP_LEASE_TTL_MS : HTTP_ENTRY_TTL_MS);
     this.entries.set(key, { ...entry, kind: isAcp ? "acp_turn" : "http" });
     return true;
+  }
+
+  // A previous turn_end may have been lost. Renew the same slot with its original TTL.
+  private refreshTurn(key: string, entry: ConcurrencyEntry, nowMs: number, pid: number | null | undefined): void {
+    this.entries.set(key, { ...entry, startedAtMs: nowMs, pid: validPid(pid) ?? entry.pid });
   }
 
   end(key: string, expectedAccountId?: string): boolean {

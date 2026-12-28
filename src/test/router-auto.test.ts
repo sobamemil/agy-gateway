@@ -308,3 +308,60 @@ test("open sessions break auto ties without displacing sticky accounts or earlie
   assert.ok(result.ok);
   assert.equal(result.account.id, "a");
 });
+
+test("soft admission skips an idle exhausted account when usable capacity is busy", () => {
+  const idle = makeAccount("idle", 1, makeQuota({ gemini5h: windowAt(0, HOUR_MS) }));
+  const busy = makeAccount("busy", 2, makeQuota({
+    gemini5h: windowAt(80, HOUR_MS), geminiWeekly: windowAt(80, 72 * HOUR_MS),
+  }));
+  const activeConcurrency = new Map([["busy", 2]]);
+  for (const policy of ["auto", "fill_first", "reset_drain", "highest_remaining"] as const) {
+    const input = makeInput([idle, busy], { policy, activeConcurrency });
+    assert.equal(selectAccount(input).reason, "all_exhausted");
+    const selected = selectAccount({ ...input, softConcurrency: true });
+    assert.ok(selected.ok, policy);
+    assert.equal(selected.account.id, busy.id);
+    assert.equal(selected.effectiveRemainingPct, 80);
+    assert.equal(selected.reason, policy === "auto" ? "auto_soft_capacity" : "soft_capacity");
+  }
+});
+
+test("soft admission skips an idle account with both 3p windows disabled", () => {
+  const disabled = windowAt(100, 0, true);
+  const idle = makeAccount("idle", 1, makeQuota({ thirdParty5h: disabled, thirdPartyWeekly: disabled }));
+  const busy = makeAccount("busy", 2, makeQuota());
+  const selected = selectAccount(makeInput([idle, busy], {
+    bucket: "3p", softConcurrency: true, activeConcurrency: new Map([["busy", 2]]),
+  }));
+  assert.ok(selected.ok);
+  assert.equal(selected.account.id, busy.id);
+  assert.equal(selected.reason, "auto_soft_capacity");
+});
+
+test("soft admission keeps unknown quota usable and prefers a free usable account", () => {
+  const idle = makeAccount("idle", 1, makeQuota({ gemini5h: windowAt(0, HOUR_MS) }));
+  const unknown = makeAccount("unknown", 2, null);
+  const input = makeInput([idle, unknown], { softConcurrency: true, activeConcurrency: new Map([["unknown", 2]]) });
+  const fallback = selectAccount(input);
+  assert.ok(fallback.ok);
+  assert.equal(fallback.account.id, unknown.id);
+  assert.equal(fallback.reason, "auto_soft_capacity");
+  const free = makeAccount("free", 3, makeQuota());
+  const normal = selectAccount({ ...input, accounts: [...input.accounts, free] });
+  assert.ok(normal.ok);
+  assert.equal(normal.account.id, free.id);
+  assert.equal(normal.reason, "auto_balanced");
+});
+
+test("soft admission reports the earliest reset when every account is exhausted", () => {
+  const accounts = [
+    makeAccount("idle", 1, makeQuota({ gemini5h: windowAt(0, HOUR_MS) })),
+    makeAccount("busy", 2, makeQuota({ gemini5h: windowAt(0, 10 * MINUTE_MS) })),
+  ];
+  const result = selectAccount(makeInput(accounts, {
+    softConcurrency: true, activeConcurrency: new Map([["busy", 2]]),
+  }));
+  assert.ok(!result.ok);
+  assert.equal(result.reason, "all_exhausted");
+  assert.equal(result.retryAfterMs, 10 * MINUTE_MS);
+});

@@ -177,14 +177,20 @@ function evaluateEligibility(input: RouterInput, bucket: ResolvedBucket): Eligib
     return { candidates: [], softCapacityFallback: false, failure: failure("all_cooling_down", retryAfterMs) };
   }
   const maxConcurrent = Math.max(1, Math.floor(input.maxConcurrentPerAccount));
-  const belowCap = ready.filter((account) => (input.activeConcurrency.get(account.id) ?? 0) < maxConcurrent);
+  // Soft admission checks headroom only among accounts that can serve this bucket.
+  const candidates = input.softConcurrency ? ready.filter(account => effectiveFor(account, bucket) !== 0) : ready;
+  if (candidates.length === 0) {
+    const retryAfterMs = earliestRetryAfterMs(active, input, bucket);
+    return { candidates, softCapacityFallback: false, failure: failure("all_exhausted", retryAfterMs) };
+  }
+  const belowCap = candidates.filter(account => (input.activeConcurrency.get(account.id) ?? 0) < maxConcurrent);
   if (belowCap.length > 0) {
     return { candidates: belowCap, softCapacityFallback: false, failure: null };
   }
   if (!input.softConcurrency) {
     return { candidates: [], softCapacityFallback: false, failure: failure("all_at_capacity", null) };
   }
-  return { candidates: ready, softCapacityFallback: true, failure: null };
+  return { candidates, softCapacityFallback: true, failure: null };
 }
 
 function windowResetRemainingMs(window: QuotaWindow, nowMs: number): number | null {
@@ -448,11 +454,11 @@ function pickByPolicy(input: RouterInput, eligibility: EligibilityOutcome, bucke
       account, remaining: effectiveFor(account, bucket),
       activeLoad: input.activeConcurrency.get(account.id) ?? 0,
       openSessions: input.openSessions?.get(account.id) ?? 0,
-    })).filter(entry => entry.remaining !== 0).sort((left, right) =>
+    })).sort((left, right) =>
       left.activeLoad - right.activeLoad || left.openSessions - right.openSessions ||
       (right.remaining ?? 0) - (left.remaining ?? 0) || compareAccountOrder(left.account, right.account));
     const reason = input.policy === "auto" ? "auto_soft_capacity" : "soft_capacity";
-    return best ? success(best.account, bucket, reason, best.remaining) : failure("all_exhausted", null);
+    return success(best.account, bucket, reason, best.remaining);
   }
   const preferred = pickPreferred(candidates, bucket, input.reservePct, input.preferredAccountId);
   if (preferred !== null) return preferred;

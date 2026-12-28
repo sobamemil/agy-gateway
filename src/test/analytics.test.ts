@@ -452,7 +452,7 @@ test("HTTP GET /api/analytics validates range, enforces auth, and overview expos
     const overview = await harness.http("/api/overview", { headers: authHeaders });
     assert.equal(overview.status, 200);
     const ov = overview.body as { authEnabled: boolean; modelsCount: number; version: string };
-    assert.equal(ov.version, "0.5.0");
+    assert.equal(ov.version, "0.5.1");
     assert.equal(ov.authEnabled, true);
     assert.equal(ov.modelsCount, 6);
   } finally {

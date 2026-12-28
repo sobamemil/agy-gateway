@@ -11,7 +11,7 @@ Auto Quota Routing • Multi-Turn Sticky Cache • OpenAI `/v1` & ACP • Dual-T
 ![Node >=24.0.0](https://img.shields.io/badge/Node-%3E%3D24.0.0-339933?style=flat-square&logo=node.js&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6?style=flat-square&logo=typescript&logoColor=white)
 ![Zero Runtime Deps](https://img.shields.io/badge/runtime%20deps-0-111827?style=flat-square)
-![Version 0.5.0](https://img.shields.io/badge/version-0.5.0-2563EB?style=flat-square)
+![Version 0.5.1](https://img.shields.io/badge/version-0.5.1-2563EB?style=flat-square)
 ![MIT License](https://img.shields.io/badge/license-MIT-6B7280?style=flat-square)
 
 </div>
@@ -191,7 +191,9 @@ agy-gateway-acp --version
 
 `--bucket` defaults to `auto`. The wrapper reserves an account from the daemon, checks local SQLite for an optional proxy URL, strips inherited gateway and secret variables, and launches `agy --no-server acp` with that account's isolated `HOME` and XDG directories. It fails closed on daemon errors, redirects, timeouts, or unconfirmed reservations.
 
-With a v0.5.0 daemon, account failover is enabled by default and requires no client plugin. The wrapper keeps the ACP connection and session ID, starts a fresh official CLI session, and restores the model, thinking level, and mode. It can switch accounts up to twice per prompt for rate limits, authentication failures, or transient errors. Account validation and terms violations stop failover.
+Idle ACP tabs use no inference slots. Only active `session/prompt` turns share the per-account limit with `/v1` requests. New ACP sessions prefer accounts with free slots. When all eligible accounts are busy, the gateway picks the least loaded one and uses open tab counts to break ties. Each tab stays on its selected account for prompt cache reuse until failover.
+
+With a v0.5.1 daemon, account failover is enabled by default and requires no client plugin. The wrapper keeps the ACP connection and session ID, starts a fresh official CLI session, and restores the model, thinking level, and mode. It can switch accounts up to twice per prompt for rate limits, authentication failures, or transient errors. Account validation and terms violations stop failover.
 
 - Before a tool call, permission request, or visible output, the wrapper retries the prompt with its original request ID.
 - After any of those events, the wrapper returns the interrupted turn with a notice. The next prompt uses the replacement account. The wrapper never replays the interrupted work.
@@ -258,7 +260,7 @@ The web console resolves its initial locale from `?lang=en|ko` (session-only ove
 | --- | --- | --- | --- |
 | `strategy` | `auto` | `auto`, `fill_first`, `reset_drain`, `highest_remaining` | Active account selection policy |
 | `reservePct` | `10` | `0` to `100` | Quota reserve floor in percent |
-| `maxConcurrentPerAccount` | `2` | `1` to `20` | Concurrent request cap per account |
+| `maxConcurrentPerAccount` | `2` | `1` to `20` | Strict cap for `/v1` requests including active ACP turns in the count. Soft limit for ACP admission |
 | `defaultCooldownMin` | `15` | `1` to `1440` | Base cooldown after rate limits, doubling up to 60 minutes |
 | `usagePollIntervalSec` | `300` | `5` to `3600` | Automatic quota polling cadence |
 | `preferEarlierReset` | `true` | boolean | `fill_first` tie-break favoring earlier quota resets |
@@ -292,7 +294,7 @@ Any catalog model ID may append a reasoning effort suffix (`none`, `low`, `mediu
 
 | Method &amp; Path | Description |
 | --- | --- |
-| `GET /health` | Service status, name, version (`0.5.0`), and uptime |
+| `GET /health` | Service status, name, version (`0.5.1`), and uptime |
 | `GET /v1/models` | OpenAI-compatible model catalog with `agy_bucket` |
 | `POST /v1/chat/completions` | Chat completion endpoint (streaming SSE or JSON, optional `reasoning_effort`) |
 | `GET /api/overview` | Auth state, model count, account summary, active requests, and daily totals |
@@ -309,7 +311,7 @@ Any catalog model ID may append a reasoning effort suffix (`none`, `low`, `mediu
 | `POST /api/accounts/:id/refresh` | Refresh quota for a single account |
 | `POST /api/accounts/refresh-all` | Refresh quota for all accounts |
 | `GET`, `POST /api/router/select` | Inspect or reserve an account. POST accepts `excludeAccountIds` (up to 20 nonempty IDs of at most 128 characters, duplicates ignored) and `model` to resolve `auto` to `gemini` or `3p` |
-| `POST /api/events/acp` | Record ACP lifecycle events. `account_error` takes `sessionId`, `accountId`, `bucket`, `errorKind` and optional `model`, `error`, `failoverAttempts`, `releaseSession`. It applies account policy, logs a redacted error and releases the slot unless `releaseSession` is false |
+| `POST /api/events/acp` | Register an open session with `session_start`. Send `turn_start` and `turn_end` with `sessionId` and `accountId` for each prompt. `session_release` and `session_end` close the session and any active turn. `account_error` takes `sessionId`, `accountId`, `bucket`, `errorKind` and optional `model`, `error`, `failoverAttempts`, `releaseSession`. It applies account policy, logs a redacted error and closes the session unless `releaseSession` is false |
 
 </details>
 

@@ -2,18 +2,34 @@ const HTTP_ENTRY_TTL_MS = 12 * 60 * 60 * 1000;
 const ACP_LEASE_TTL_MS = 30 * 60 * 1000;
 const COMPLETED_TTL_MS = 12 * 60 * 60 * 1000;
 
-export interface ConcurrencyEntry {
+interface Lease {
   readonly accountId: string;
   readonly startedAtMs: number;
-  readonly kind: "http" | "acp";
   readonly pid: number | null;
   readonly ttlMs: number;
 }
 
+export interface ConcurrencyEntry extends Lease {
+  readonly kind: "http" | "acp_turn";
+}
+
+interface AcpSession extends Lease {
+  readonly lastActivityMs: number;
+}
+
 export interface ConcurrencyBeginOptions {
-  readonly kind?: "http" | "acp";
+  readonly kind?: ConcurrencyEntry["kind"] | "acp";
   readonly pid?: number | null;
   readonly ttlMs?: number;
+}
+
+function lease(accountId: string, startedAtMs: number, options: ConcurrencyBeginOptions, defaultTtl: number): Lease {
+  const { pid, ttlMs } = options;
+  return {
+    accountId, startedAtMs,
+    pid: typeof pid === "number" && Number.isInteger(pid) && pid > 0 ? pid : null,
+    ttlMs: ttlMs !== undefined && Number.isFinite(ttlMs) && ttlMs >= 1 ? Math.floor(ttlMs) : defaultTtl,
+  };
 }
 
 function isProcessAlive(pid: number): boolean {
@@ -25,58 +41,48 @@ function isProcessAlive(pid: number): boolean {
   }
 }
 
-/**
- * In-memory active work tracker shared by OpenAI requests and ACP sessions.
- * Keys are idempotent: repeated start events never double-count a session.
- */
+function countsByAccount(leases: Iterable<Lease>): ReadonlyMap<string, number> {
+  const counts = new Map<string, number>();
+  for (const { accountId } of leases) {
+    counts.set(accountId, (counts.get(accountId) ?? 0) + 1);
+  }
+  return counts;
+}
+
+/** Only HTTP requests and ACP turns consume capacity. Open sessions inform routing. */
 export class ConcurrencyTracker {
   private readonly entries = new Map<string, ConcurrencyEntry>();
+  private readonly sessions = new Map<string, AcpSession>();
   private readonly completed = new Map<string, number>();
 
-  /** Returns true when the key was newly added, false for a duplicate start event. */
-  begin(
-    key: string,
-    accountId: string,
-    nowMs: number = Date.now(),
-    options: ConcurrencyBeginOptions = {},
-  ): boolean {
-    if (this.entries.has(key) || this.completed.has(key)) {
+  begin(key: string, accountId: string, nowMs = Date.now(), options: ConcurrencyBeginOptions = {}): boolean {
+    if (this.entries.has(key) || this.completed.has(key) || this.sessions.has(key)) {
       return false;
     }
-    const kind = options.kind ?? (key.startsWith("acp:") ? "acp" : "http");
-    const defaultTtlMs = kind === "acp" ? ACP_LEASE_TTL_MS : HTTP_ENTRY_TTL_MS;
-    const ttlMs =
-      options.ttlMs !== undefined && Number.isFinite(options.ttlMs) && options.ttlMs > 0
-        ? Math.floor(options.ttlMs)
-        : defaultTtlMs;
-    const pid =
-      typeof options.pid === "number" && Number.isInteger(options.pid) && options.pid > 0 ? options.pid : null;
-    this.entries.set(key, { accountId, startedAtMs: nowMs, kind, pid, ttlMs });
+    const isAcp = options.kind === "acp" || options.kind === "acp_turn" ||
+      (options.kind === undefined && (key.startsWith("acp:") || key.startsWith("acp-turn:")));
+    const entry = lease(accountId, nowMs, options, isAcp ? ACP_LEASE_TTL_MS : HTTP_ENTRY_TTL_MS);
+    this.entries.set(key, { ...entry, kind: isAcp ? "acp_turn" : "http" });
     return true;
   }
 
   end(key: string, expectedAccountId?: string): boolean {
-    if (expectedAccountId !== undefined) {
-      const existing = this.entries.get(key);
-      if (existing !== undefined && existing.accountId !== expectedAccountId) {
-        return false;
-      }
+    if (expectedAccountId !== undefined && this.entries.get(key)?.accountId !== expectedAccountId) {
+      return false;
     }
     return this.entries.delete(key);
   }
 
-  accountIdOf(key: string, nowMs: number = Date.now()): string | null {
+  accountIdOf(key: string, nowMs = Date.now()): string | null {
     this.prune(nowMs);
     return this.entries.get(key)?.accountId ?? null;
   }
 
-  /** End an active entry and return true only for the first terminal event for that key. */
-  complete(key: string, nowMs: number = Date.now(), expectedAccountId?: string): boolean {
-    if (expectedAccountId !== undefined) {
-      const existing = this.entries.get(key);
-      if (existing !== undefined && existing.accountId !== expectedAccountId) {
-        return false;
-      }
+  /** Accept only the first terminal event, including a release that races startup. */
+  complete(key: string, nowMs = Date.now(), expectedAccountId?: string): boolean {
+    const entry = this.entries.get(key);
+    if (entry && expectedAccountId !== undefined && entry.accountId !== expectedAccountId) {
+      return false;
     }
     this.entries.delete(key);
     this.prune(nowMs);
@@ -87,16 +93,65 @@ export class ConcurrencyTracker {
     return true;
   }
 
-  private isStale(entry: ConcurrencyEntry, nowMs: number): boolean {
-    if (nowMs - entry.startedAtMs > entry.ttlMs) {
-      return true;
+  beginSession(sessionId: string, accountId: string, nowMs = Date.now(), options: ConcurrencyBeginOptions = {}): boolean {
+    this.prune(nowMs);
+    const key = `acp:${sessionId}`;
+    if (this.completed.has(key) || this.entries.has(key)) {
+      return false;
     }
-    return entry.kind === "acp" && entry.pid !== null && !isProcessAlive(entry.pid);
+    const existing = this.sessions.get(key);
+    if (existing) {
+      return existing.accountId === accountId;
+    }
+    this.sessions.set(key, { ...lease(accountId, nowMs, options, ACP_LEASE_TTL_MS), lastActivityMs: nowMs });
+    return true;
+  }
+
+  touchSession(sessionId: string, accountId: string, nowMs = Date.now()): boolean {
+    this.prune(nowMs);
+    const key = `acp:${sessionId}`;
+    const session = this.sessions.get(key);
+    if (session?.accountId !== accountId) {
+      return false;
+    }
+    this.sessions.set(key, { ...session, lastActivityMs: nowMs });
+    return true;
+  }
+
+  sessionAccountIdOf(sessionId: string, nowMs = Date.now()): string | null {
+    this.prune(nowMs);
+    const key = `acp:${sessionId}`;
+    return this.sessions.get(key)?.accountId ?? this.entries.get(key)?.accountId ?? null;
+  }
+
+  endSession(sessionId: string, expectedAccountId?: string): boolean {
+    const key = `acp:${sessionId}`;
+    const session = this.sessions.get(key);
+    if (session && expectedAccountId !== undefined && session.accountId !== expectedAccountId) {
+      return false;
+    }
+    this.end(`acp-turn:${sessionId}`, expectedAccountId);
+    return this.sessions.delete(key);
+  }
+
+  completeSession(sessionId: string, nowMs = Date.now(), expectedAccountId?: string): boolean {
+    const owner = this.sessionAccountIdOf(sessionId, nowMs);
+    if (owner !== null && expectedAccountId !== undefined && owner !== expectedAccountId) {
+      return false;
+    }
+    this.endSession(sessionId, expectedAccountId);
+    return this.complete(`acp:${sessionId}`, nowMs, expectedAccountId);
   }
 
   private prune(nowMs: number): void {
+    for (const [key, session] of this.sessions) {
+      if (nowMs - session.lastActivityMs > session.ttlMs || (session.pid !== null && !isProcessAlive(session.pid))) {
+        this.endSession(key.slice("acp:".length));
+      }
+    }
     for (const [key, entry] of this.entries) {
-      if (this.isStale(entry, nowMs)) {
+      if (nowMs - entry.startedAtMs > entry.ttlMs ||
+          (entry.kind === "acp_turn" && entry.pid !== null && !isProcessAlive(entry.pid))) {
         this.entries.delete(key);
       }
     }
@@ -107,20 +162,21 @@ export class ConcurrencyTracker {
     }
   }
 
-  snapshot(nowMs: number = Date.now()): ReadonlyMap<string, number> {
+  snapshot(nowMs = Date.now()): ReadonlyMap<string, number> {
     this.prune(nowMs);
-    const counts = new Map<string, number>();
-    for (const entry of this.entries.values()) {
-      counts.set(entry.accountId, (counts.get(entry.accountId) ?? 0) + 1);
-    }
-    return counts;
+    return countsByAccount(this.entries.values());
   }
 
-  count(accountId: string, nowMs: number = Date.now()): number {
+  sessionSnapshot(nowMs = Date.now()): ReadonlyMap<string, number> {
+    this.prune(nowMs);
+    return countsByAccount(this.sessions.values());
+  }
+
+  count(accountId: string, nowMs = Date.now()): number {
     return this.snapshot(nowMs).get(accountId) ?? 0;
   }
 
-  total(nowMs: number = Date.now()): number {
+  total(nowMs = Date.now()): number {
     this.prune(nowMs);
     return this.entries.size;
   }

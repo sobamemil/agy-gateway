@@ -66,8 +66,8 @@ function makeInput(accounts: readonly Account[], overrides: Partial<RouterInput>
   };
 }
 
-test("v0.5.0 defaults to auto routing and preserves backward compatibility for manual policies", () => {
-  assert.equal(APP_VERSION, "0.5.0");
+test("v0.5.1 defaults to auto routing and preserves backward compatibility for manual policies", () => {
+  assert.equal(APP_VERSION, "0.5.1");
   assert.equal(DEFAULT_SETTINGS.strategy, "auto");
   const autoPatch = validateSettingsPatch(DEFAULT_SETTINGS, { strategy: "auto" });
   assert.equal(autoPatch.ok, true);
@@ -271,4 +271,40 @@ test("auto falls back to below-reserve and unknown-quota tiers ordered by lower 
     assert.equal(unknownPick.reason, "auto_unknown_quota");
     assert.equal(unknownPick.unknownQuota, true);
   }
+});
+
+test("soft capacity ranks usable accounts by turns, open sessions, quota and account order", () => {
+  const accounts = [
+    makeAccount("a", 1, makeQuota()),
+    makeAccount("b", 2, makeQuota({ gemini5h: windowAt(25, 6 * HOUR_MS) })),
+    makeAccount("empty", 0, makeQuota({ gemini5h: windowAt(0, HOUR_MS) })),
+  ];
+  for (const policy of ["auto", "fill_first", "reset_drain", "highest_remaining"] as const) {
+    for (const [load, tabs, expected] of [[3, 0, "b"], [2, 2, "b"], [2, 1, "a"], [2, 0, "a"]] as const) {
+      const result = selectAccount(makeInput(accounts, {
+        policy, softConcurrency: true, activeConcurrency: new Map([["a", load], ["b", 2], ["empty", 2]]),
+        openSessions: new Map([["a", tabs], ["b", 1]]),
+      }));
+      assert.ok(result.ok);
+      assert.equal(result.reason, policy === "auto" ? "auto_soft_capacity" : "soft_capacity");
+      assert.equal(result.account.id, expected);
+    }
+  }
+});
+
+test("open sessions break auto ties without displacing sticky accounts or earlier resets", () => {
+  const openSessions = new Map([["a", 100]]);
+  for (const quota of [makeQuota(), makeQuota({ gemini5h: windowAt(70, MINUTE_MS) }), null]) {
+    const accounts = [makeAccount("a", 1, quota), makeAccount("b", 2, quota)];
+    const pick = selectAccount(makeInput(accounts, { openSessions }));
+    assert.ok(pick.ok);
+    assert.equal(pick.account.id, "b");
+    const sticky = selectAccount(makeInput(accounts, { openSessions, preferredAccountId: "a" }));
+    assert.ok(sticky.ok);
+    assert.equal(sticky.account.id, "a");
+  }
+  const earlier = makeAccount("a", 1, makeQuota({ gemini5h: windowAt(30, MINUTE_MS) }));
+  const result = selectAccount(makeInput([earlier, makeAccount("b", 2, makeQuota())], { openSessions }));
+  assert.ok(result.ok);
+  assert.equal(result.account.id, "a");
 });

@@ -72,7 +72,7 @@ async function closedLoopbackUrl(): Promise<string> {
   return url;
 }
 
-test("D4: atomic ACP select+reserve shares /v1 limit, cleans up on ENOENT, and never fails open", async () => {
+test("D4: active ACP turn shares /v1 limit, cleans up on ENOENT, and never fails open", async () => {
   const harness = await createTestHarness({ seedDefaultAccounts: false });
   try {
     seedAccount(harness, "alpha");
@@ -93,10 +93,14 @@ test("D4: atomic ACP select+reserve shares /v1 limit, cleans up on ENOENT, and n
     ]);
     type SelectRes = { ok: boolean; sessionId?: string; reserved?: boolean; reason?: string };
     const bodies = [sel1.body as SelectRes, sel2.body as SelectRes];
-    assert.equal(bodies.filter((entry) => entry.ok).length, 1);
-    assert.equal(bodies.filter((entry) => !entry.ok && entry.reason === "all_at_capacity").length, 1);
-    const winner = bodies.find((entry) => entry.ok)!;
-    assert.equal(winner.reserved, true);
+    assert.ok(bodies.every(entry => entry.ok && entry.reserved));
+    const { tracker } = harness.gateway.context;
+    assert.equal(tracker.total(), 0);
+    const started = await harness.http("/api/events/acp", {
+      method: "POST",
+      body: { event: "turn_start", sessionId: bodies[0].sessionId, accountId: "acc-alpha" },
+    });
+    assert.equal(started.status, 202);
 
     const chatBlocked = await harness.http("/v1/chat/completions", {
       method: "POST",
@@ -105,11 +109,14 @@ test("D4: atomic ACP select+reserve shares /v1 limit, cleans up on ENOENT, and n
     assert.equal(chatBlocked.status, 429);
     assert.equal((chatBlocked.body as ErrorEntry).error.code, "all_at_capacity");
 
-    const released = await harness.http("/api/events/acp", {
-      method: "POST",
-      body: { event: "session_release", sessionId: winner.sessionId, accountId: "acc-alpha" },
-    });
-    assert.equal(released.status, 202);
+    for (const { sessionId } of bodies) {
+      const released = await harness.http("/api/events/acp", {
+        method: "POST",
+        body: { event: "session_release", sessionId, accountId: "acc-alpha" },
+      });
+      assert.equal(released.status, 202);
+    }
+    assert.equal(tracker.sessionSnapshot().size, 0);
     assert.equal(harness.gateway.context.tracker.total(), 0);
     assert.equal(((await harness.http("/api/logs?interface=acp")).body as { logs: unknown[] }).logs.length, 0);
 
@@ -121,6 +128,7 @@ test("D4: atomic ACP select+reserve shares /v1 limit, cleans up on ENOENT, and n
       AGY_GATEWAY_DB_PATH: join(harness.gatewayHome, "state.db"),
     });
     assert.equal(enoentRes.code, 1);
+    assert.equal(tracker.sessionSnapshot().size, 0);
     assert.equal(harness.gateway.context.tracker.total(), 0, "ENOENT must release reserved ACP slot");
     assert.equal(((await harness.http("/api/logs?interface=acp")).body as { logs: unknown[] }).logs.length, 0);
 

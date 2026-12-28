@@ -110,7 +110,6 @@ class SessionProxy {
   private input?: Interface;
   private changing = false;
   private change = Promise.withResolvers<Failure>();
-  private telemetry = Promise.resolve();
 
   constructor(private readonly options: ProxyOptions) {}
 
@@ -126,9 +125,7 @@ class SessionProxy {
       return { signal, handler };
     });
     try {
-      if (!this.options.legacyModels) {
-        guardPipe(process.stdout, "stdout");
-      }
+      guardPipe(process.stdout, "stdout");
       this.child = await this.open([], this.shutdown.signal);
       if (!this.options.failover) {
         return await this.singleChild();
@@ -151,9 +148,7 @@ class SessionProxy {
       return this.shutdown.signal.aborted ? 130 : 1;
     } finally {
       this.input?.close();
-      if (!this.options.legacyModels) {
-        releaseStdinForExit();
-      }
+      releaseStdinForExit();
       for (const { signal, handler } of handlers) {
         process.off(signal, handler);
       }
@@ -170,10 +165,22 @@ class SessionProxy {
     const pipes: Promise<void>[] = [];
     if (stdin && stdout) {
       pipes.push(pipeNdjsonStream(process.stdin, stdin, line => {
-        this.normalizer.trackClientLine(line);
+        const request = parseJsonRecord(line);
+        if (request?.method === "session/prompt") {
+          this.child.startTurn(request.id);
+        }
+        if (!this.options.legacyModels) {
+          this.normalizer.trackClientLine(line);
+        }
         return line;
       }, { signal: abort.signal, endTarget: true }).catch(() => undefined));
-      pipes.push(pipeNdjsonStream(stdout, process.stdout, this.normalizer.normalizeAgentLine).catch(() => undefined));
+      pipes.push(pipeNdjsonStream(stdout, process.stdout, line => {
+        const response = parseJsonRecord(line);
+        if (response?.id !== undefined && response.method === undefined) {
+          this.child.endTurn(response.id);
+        }
+        return this.options.legacyModels ? line : this.normalizer.normalizeAgentLine(line);
+      }).catch(() => undefined));
     }
     await this.child.closed;
     abort.abort();
@@ -225,6 +232,7 @@ class SessionProxy {
       this.pendingHandoff = false;
     }
     this.child.resetDiagnostics();
+    this.child.startTurn(frame.id);
     this.child.send(JSON.stringify(rewriteClientMessageSessionId(request, this.state)));
   }
 
@@ -257,6 +265,7 @@ class SessionProxy {
     }
     const turn = this.turn;
     if (turn && mapped.method === undefined && mapped.id === turn.request.id) {
+      this.child.endTurn(mapped.id);
       const result = record(mapped.result);
       const text = typeof result.text === "string" && result.text ? result.text : turn.diagnostic;
       const failure = classifyAcpTurnFailure({
@@ -287,9 +296,7 @@ class SessionProxy {
       emittedOutputToClient: turn.emittedOutputToClient, hopCount: turn.excluded.length, maxHops: MAX_FAILOVER_HOPS });
     if (action === "none" || !this.state.virtualSessionId || !this.state.sessionNewParams ||
         record(turn.request.params).sessionId !== this.state.virtualSessionId) {
-      const child = this.child;
-      const model = this.state.currentModel;
-      this.telemetry = this.telemetry.then(() => child.report(classification, model, turn.excluded.length, false));
+      void this.child.report(classification, this.state.currentModel, turn.excluded.length, false);
       return false;
     }
     for (const id of this.pending.keys()) {
@@ -306,6 +313,7 @@ class SessionProxy {
       const outcome = await Promise.race([this.change.promise, this.child.closed]);
       const turn = this.turn;
       if (typeof outcome === "number") {
+        this.child.endTurn();
         if (turn && this.state.virtualSessionId && !this.shutdown.signal.aborted) {
           const failure = classifyAcpTurnFailure({ stderr: this.child.stderr(), exitCode: outcome });
           const response = replyError(turn.request.id, failure?.summary ?? "Agent exited during prompt.");
@@ -314,7 +322,6 @@ class SessionProxy {
           }
           forward(JSON.stringify(response));
         }
-        await this.telemetry;
         return this.child.finish();
       }
       if (!turn || !await this.switchAccount(turn, outcome)) {
@@ -328,7 +335,6 @@ class SessionProxy {
 
   private async switchAccount(turn: Prompt, failure: Failure): Promise<boolean> {
     const signal = AbortSignal.any([this.shutdown.signal, turn.cancel.signal]);
-    await this.telemetry;
     await this.child.report(failure.classification, this.state.currentModel, turn.excluded.length + 1, true);
     turn.excluded.push(this.child.accountId);
     this.child.stop();

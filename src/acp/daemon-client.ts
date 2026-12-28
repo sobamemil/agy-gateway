@@ -9,7 +9,7 @@ const EVENT_TIMEOUT_MS = 1500;
 const DEFAULT_GATEWAY_PORT = String(DEFAULT_PORT);
 
 export interface AcpEventArgs {
-  readonly event: "session_start" | "session_end" | "session_release" | "exit_status" | "account_error";
+  readonly event: "session_start" | "turn_start" | "turn_end" | "session_end" | "session_release" | "exit_status" | "account_error";
   readonly errorKind?: AgyErrorKind;
   readonly error?: string;
   readonly model?: string;
@@ -166,19 +166,29 @@ export async function resolveAcpSelection(
 }
 
 export async function postAcpEvent(baseUrl: string, event: AcpEventArgs, authToken: string | null): Promise<boolean> {
-  const body = { ...event, interface: "acp" };
-  return fetch(`${baseUrl}/api/events/acp`, {
-    method: "POST",
-    headers: buildDaemonHeaders(authToken, { "content-type": "application/json" }),
-    body: JSON.stringify(body),
-    redirect: "manual",
-    signal: AbortSignal.timeout(EVENT_TIMEOUT_MS),
-  })
-    .then(async response => {
-      await response.body?.cancel();
+  const signal = AbortSignal.timeout(EVENT_TIMEOUT_MS);
+  async function send(name: AcpEventArgs["event"]): Promise<Response> {
+    const response = await fetch(`${baseUrl}/api/events/acp`, {
+      method: "POST",
+      headers: buildDaemonHeaders(authToken, { "content-type": "application/json" }),
+      body: JSON.stringify({ ...event, event: name, interface: "acp" }),
+      redirect: "manual",
+      signal,
+    });
+    await response.body?.cancel();
+    return response;
+  }
+  try {
+    const response = await send(event.event);
+    if (event.event !== "turn_start" || response.status !== 409) {
       return response.ok;
-    })
-    .catch(() => false);
+    }
+    // An idle session can outlive daemon state. Reuse the same binding within the original timeout.
+    // The daemon rejects both completed IDs and IDs bound to a different account.
+    return (await send("session_start")).ok && (await send("turn_start")).ok;
+  } catch {
+    return false;
+  }
 }
 
 /**

@@ -267,6 +267,15 @@ test("R1-F6 & R1-F8: remote PID is never probed locally, and lease cleanup requi
       body: { interface: "acp", bucket: "gemini", sessionId: "remote-sess", pid: dead, reserve: true },
     });
     assert.equal(remoteStart.status, 200);
+    const { tracker } = harness.gateway.context;
+    assert.equal(tracker.sessionAccountIdOf("remote-sess"), "acc-alpha");
+    assert.equal(tracker.total(), 0);
+    const remoteTurn = await harness.http("/api/events/acp", {
+      method: "POST",
+      headers: { "x-forwarded-for": "203.0.113.10" },
+      body: { event: "turn_start", sessionId: "remote-sess", accountId: "acc-alpha", pid: dead },
+    });
+    assert.equal(remoteTurn.status, 202);
     assert.equal(harness.gateway.context.tracker.count("acc-alpha"), 1, "remote dead pid must not prune live lease");
 
     // Lease cleanup without accountId or with wrong accountId must be rejected.
@@ -296,6 +305,7 @@ test("R1-F6 & R1-F8: remote PID is never probed locally, and lease cleanup requi
       body: { event: "session_release", sessionId: "remote-sess", accountId: "acc-alpha" },
     });
     assert.equal(releaseValid.status, 202);
+    assert.equal(tracker.sessionSnapshot().size, 0);
     assert.equal(harness.gateway.context.tracker.count("acc-alpha"), 0);
 
     // Direct local loopback client keeps dead-PID pruning.
@@ -304,6 +314,7 @@ test("R1-F6 & R1-F8: remote PID is never probed locally, and lease cleanup requi
       body: { interface: "acp", bucket: "gemini", sessionId: "local-dead", pid: dead, reserve: true },
     });
     assert.equal(localStart.status, 200);
+    assert.equal(tracker.sessionSnapshot().size, 0);
     assert.equal(harness.gateway.context.tracker.count("acc-alpha"), 0, "local loopback dead pid still prunes");
 
     // Verify resolveStickyCandidate still exports keys cleanly.

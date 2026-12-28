@@ -88,6 +88,12 @@ test("B5 E2E: ACP session_start with a dead pid is pruned from active concurrenc
       body: { event: "session_start", sessionId: "sess-alive", accountId: "acc-alpha", pid: process.pid },
     });
     assert.equal(startAlive.status, 202);
+    assert.deepEqual(harness.gateway.context.tracker.sessionSnapshot(), new Map([["acc-alpha", 1]]));
+    const turn = await harness.http("/api/events/acp", {
+      method: "POST",
+      body: { event: "turn_start", sessionId: "sess-alive", accountId: "acc-alpha", pid: process.pid },
+    });
+    assert.equal(turn.status, 202);
     const alive = await harness.http("/api/accounts/acc-alpha");
     assert.equal((alive.body as { account: { activeConcurrency: number } }).account.activeConcurrency, 1);
     const ended = await harness.http("/api/events/acp", {

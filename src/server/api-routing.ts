@@ -149,7 +149,7 @@ async function parseSelectRequest(
 /**
  * GET /api/router/select?interface=acp&bucket=auto|gemini|3p[&model=...]
  * POST /api/router/select with { interface, bucket, sessionId, pid, reserve: true } atomically
- * selects and reserves a shared concurrency slot before returning.
+ * selects and registers an ACP session before returning.
  */
 export async function handleRouterSelect(
   ctx: GatewayContext,
@@ -169,11 +169,14 @@ export async function handleRouterSelect(
   const { rawBucket, rawModel, interfaceName, reserve, sessionId, pid, excludeAccountIds } = parsed.value;
   const resolvedBucket = resolveRoutingBucket(rawBucket as RoutingBucket, rawModel);
   const settings = ctx.store.getSettings();
-  // Select and reserve synchronously with no await so ACP and /v1 strictly share capacity limits.
+  // Keep selection and registration synchronous so the next tab sees the updated load.
+  const acp = interfaceName === "acp";
   const nowMs = ctx.clock();
   const selection = selectAccount({
     accounts: ctx.store.listAccounts(),
     activeConcurrency: ctx.tracker.snapshot(nowMs),
+    softConcurrency: acp,
+    openSessions: acp ? ctx.tracker.sessionSnapshot(nowMs) : undefined,
     bucket: resolvedBucket,
     policy: settings.strategy,
     reservePct: settings.reservePct,
@@ -186,10 +189,10 @@ export async function handleRouterSelect(
     let effectiveSessionId: string | null = null;
     if (reserve) {
       effectiveSessionId = sessionId ?? newIdentifier("acp-sess");
-      const began = ctx.tracker.begin(`acp:${effectiveSessionId}`, selection.account.id, nowMs, {
-        kind: "acp",
-        pid,
-      });
+      const began = acp
+        ? ctx.tracker.sessionAccountIdOf(effectiveSessionId, nowMs) === null &&
+          ctx.tracker.beginSession(effectiveSessionId, selection.account.id, nowMs, { pid })
+        : ctx.tracker.begin(`acp:${effectiveSessionId}`, selection.account.id, nowMs, { kind: "acp", pid });
       if (!began) {
         sendError(res, 409, "ACP session id is already reserved or completed.", "session_conflict");
         return;
@@ -245,52 +248,46 @@ function stringField(body: Record<string, unknown>, key: string): string | null 
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
 }
 
-function handleAcpStart(
+function handleSessionEvent(
   ctx: GatewayContext,
   req: IncomingMessage,
+  event: string,
   body: Record<string, unknown>,
   res: ServerResponse,
 ): void {
   const accountId = stringField(body, "accountId");
   const sessionId = stringField(body, "sessionId");
-  if (accountId === null || sessionId === null) {
-    sendError(res, 400, "session_start requires accountId and sessionId.", "invalid_event");
+  if (!accountId || !sessionId || !SESSION_ID_PATTERN.test(sessionId)) {
+    sendError(res, 400, `${event} requires accountId and sessionId.`, "invalid_event");
     return;
   }
   const nowMs = ctx.clock();
-  const existingAccountId = ctx.tracker.accountIdOf(`acp:${sessionId}`, nowMs);
-  if (existingAccountId !== null && existingAccountId !== accountId) {
-    sendError(res, 409, "ACP session id is already bound to a different account.", "session_conflict");
-    return;
+  const pid = !ctx.config.allowNonLoopback && isLocalClientRequest(req) ? parseOptionalPid(body.pid) : null;
+  const tracker = ctx.tracker;
+  if (ACP_RELEASE_EVENTS.has(event)) {
+    const owner = tracker.sessionAccountIdOf(sessionId, nowMs);
+    if (owner !== null && owner !== accountId) {
+      sendError(res, 409, "ACP session belongs to another account.", "session_conflict");
+      return;
+    }
+    tracker.completeSession(sessionId, nowMs, accountId);
+  } else if (ACP_START_EVENTS.has(event)) {
+    if (!tracker.beginSession(sessionId, accountId, nowMs, { pid })) {
+      sendError(res, 409, "ACP session is completed or bound to another account.", "session_conflict");
+      return;
+    }
+  } else {
+    if (!tracker.touchSession(sessionId, accountId, nowMs)) {
+      sendError(res, 409, "No open ACP session for this account.", "session_conflict");
+      return;
+    }
+    const key = `acp-turn:${sessionId}`;
+    if (event === "turn_start") {
+      tracker.begin(key, accountId, nowMs, { kind: "acp", pid });
+    } else {
+      tracker.end(key, accountId);
+    }
   }
-  const rawPid = body.pid;
-  const pid =
-    !ctx.config.allowNonLoopback &&
-    isLocalClientRequest(req) &&
-    typeof rawPid === "number" &&
-    Number.isFinite(rawPid) &&
-    rawPid > 0
-      ? Math.trunc(rawPid)
-      : null;
-  ctx.tracker.begin(`acp:${sessionId}`, accountId, nowMs, { kind: "acp", pid });
-  sendJson(res, 202, { ok: true });
-}
-
-function handleAcpRelease(ctx: GatewayContext, body: Record<string, unknown>, res: ServerResponse): void {
-  const sessionId = stringField(body, "sessionId");
-  const accountId = stringField(body, "accountId");
-  if (sessionId === null || accountId === null) {
-    sendError(res, 400, "session_release requires sessionId and accountId.", "invalid_event");
-    return;
-  }
-  const nowMs = ctx.clock();
-  const existingAccountId = ctx.tracker.accountIdOf(`acp:${sessionId}`, nowMs);
-  if (existingAccountId !== null && existingAccountId !== accountId) {
-    sendError(res, 409, "ACP session id is already bound to a different account.", "session_conflict");
-    return;
-  }
-  ctx.tracker.end(`acp:${sessionId}`, accountId);
-  ctx.tracker.complete(`acp:${sessionId}`, nowMs, accountId);
   sendJson(res, 202, { ok: true });
 }
 
@@ -299,13 +296,12 @@ function handleAcpEnd(ctx: GatewayContext, body: Record<string, unknown>, res: S
   const accountId = stringField(body, "accountId");
   const nowMs = ctx.clock();
   if (sessionId !== null) {
-    const existingAccountId = ctx.tracker.accountIdOf(`acp:${sessionId}`, nowMs);
+    const existingAccountId = ctx.tracker.sessionAccountIdOf(sessionId, nowMs);
     if (existingAccountId !== null && (accountId === null || existingAccountId !== accountId)) {
       sendError(res, 409, "ACP session id is already bound to a different account.", "session_conflict");
       return;
     }
-    ctx.tracker.end(`acp:${sessionId}`, accountId ?? undefined);
-    if (!ctx.tracker.complete(`acp:${sessionId}`, nowMs, accountId ?? undefined)) {
+    if (!ctx.tracker.completeSession(sessionId, nowMs, accountId ?? undefined)) {
       sendJson(res, 202, { ok: true });
       return;
     }
@@ -340,18 +336,16 @@ function handleAccountError(ctx: GatewayContext, body: Record<string, unknown>, 
     return;
   }
   const now = ctx.clock();
-  const key = `acp:${sessionId}`;
-  const owner = ctx.tracker.accountIdOf(key, now);
+  const owner = ctx.tracker.sessionAccountIdOf(sessionId, now);
   if (owner !== null && owner !== accountId) {
     sendError(res, 409, "ACP session id is already bound to a different account.", "session_conflict");
     return;
   }
-  if (body.releaseSession !== false) {
-    ctx.tracker.end(key, accountId);
-    if (!ctx.tracker.complete(key, now, accountId)) {
-      sendJson(res, 202, { ok: true });
-      return;
-    }
+  if (body.releaseSession === false) {
+    ctx.tracker.end(`acp-turn:${sessionId}`, accountId);
+  } else if (!ctx.tracker.completeSession(sessionId, now, accountId)) {
+    sendJson(res, 202, { ok: true });
+    return;
   }
   const account = ctx.store.getAccount(accountId);
   const error = redactAndTrim(body.error ?? kind, 400);
@@ -397,19 +391,11 @@ export async function handleAcpEvent(
     handleAccountError(ctx, parsed.value, res);
     return;
   }
-  if (ACP_START_EVENTS.has(event)) {
-    handleAcpStart(ctx, req, parsed.value, res);
+  if (ACP_START_EVENTS.has(event) || ACP_RELEASE_EVENTS.has(event) || event === "turn_start" || event === "turn_end") {
+    handleSessionEvent(ctx, req, event, parsed.value, res);
     return;
   }
-  if (ACP_RELEASE_EVENTS.has(event)) {
-    handleAcpRelease(ctx, parsed.value, res);
-    return;
-  }
-  if (ACP_END_EVENTS.has(event)) {
-    handleAcpEnd(ctx, parsed.value, res);
-    return;
-  }
-  if (ACP_EXIT_EVENTS.has(event)) {
+  if (ACP_END_EVENTS.has(event) || ACP_EXIT_EVENTS.has(event)) {
     handleAcpEnd(ctx, parsed.value, res);
     return;
   }

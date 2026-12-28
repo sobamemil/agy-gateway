@@ -52,7 +52,8 @@ export class AcpChild {
   readonly closed: Promise<number>;
   readonly process: ChildProcess;
   readonly startedAt = Date.now();
-  private readonly started: Promise<boolean>;
+  private telemetry: Promise<boolean>;
+  private activePromptId?: string | number;
   private released = false;
   private tail = Buffer.alloc(0);
   private handshake?: { id: string; response: PromiseWithResolvers<Frame> };
@@ -65,13 +66,13 @@ export class AcpChild {
     onLine: (line: string) => void,
   ) {
     const child = spawn(resolveAgyBinary(), ["--no-server", "acp", ...options.extraArgs], {
-      env, stdio: options.legacyModels ? "inherit" : "pipe",
+      env, stdio: "pipe",
     });
     this.process = child;
     if (child.stdin) {
       guardPipe(child.stdin, "child stdin");
     }
-    this.started = new Promise(resolve => {
+    this.telemetry = new Promise(resolve => {
       child.once("spawn", () => resolve(event({
         event: "session_start", bucket: options.bucket, pid: process.pid, exitCode: null,
       })));
@@ -136,6 +137,27 @@ export class AcpChild {
     }
   }
 
+  // Serialize lifecycle messages per child without delaying either side of the prompt stream.
+  startTurn(id: unknown): void {
+    if (this.activePromptId !== undefined || (typeof id !== "string" && typeof id !== "number")) {
+      return;
+    }
+    this.activePromptId = id;
+    this.telemetry = this.telemetry.then(() => this.event({
+      event: "turn_start", bucket: this.options.bucket, pid: process.pid, exitCode: null,
+    }));
+  }
+
+  endTurn(id: unknown = this.activePromptId): void {
+    if (id === undefined || this.activePromptId !== id) {
+      return;
+    }
+    this.activePromptId = undefined;
+    this.telemetry = this.telemetry.then(() => this.event({
+      event: "turn_end", bucket: this.options.bucket, pid: process.pid, exitCode: null,
+    }));
+  }
+
   resetDiagnostics(): void {
     this.tail = Buffer.alloc(0);
   }
@@ -161,12 +183,12 @@ export class AcpChild {
   }
 
   async report(failure: AgyErrorClassification, model: string | undefined, hops: number, release: boolean): Promise<void> {
-    await this.started;
     const bucket = resolveRoutingBucket(this.options.bucket, model ?? null);
-    const accepted = await this.event({
+    this.telemetry = this.telemetry.then(() => this.event({
       event: "account_error", bucket, model, errorKind: failure.kind, error: failure.summary,
       failoverAttempts: hops, releaseSession: release,
-    });
+    }));
+    const accepted = await this.telemetry;
     this.released = release && accepted;
     if (release && !accepted) {
       await this.release();
@@ -179,7 +201,8 @@ export class AcpChild {
 
   async finish(incomplete = false): Promise<number> {
     const code = await this.closed;
-    await this.started;
+    this.endTurn();
+    await this.telemetry;
     if (!this.released) {
       if (incomplete || this.process.pid === undefined) {
         await this.release();

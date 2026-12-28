@@ -93,11 +93,11 @@ test("ACP CLI: module import guard, --version, --help, and invalid --bucket exit
   assert.match(resolveDbPath({ AGY_GATEWAY_DB_PATH: "/tmp/custom.db" }), /custom\.db$/);
   const version = await runAcpCli(["--version"], baseEnv, "");
   assert.equal(version.code, 0);
-  assert.equal(version.stdout, "agy-gateway-acp 0.5.0\n");
+  assert.equal(version.stdout, "agy-gateway-acp 0.5.1\n");
   assert.equal(version.stderr, "");
   const shortVersion = await runAcpCli(["-v"], baseEnv, "");
   assert.equal(shortVersion.code, 0);
-  assert.equal(shortVersion.stdout, "agy-gateway-acp 0.5.0\n");
+  assert.equal(shortVersion.stdout, "agy-gateway-acp 0.5.1\n");
   const help = await runAcpCli(["--help"], baseEnv, "");
   assert.equal(help.code, 0);
   assert.match(help.stdout, /Usage: agy-gateway-acp/);

@@ -157,31 +157,34 @@ function success(
 
 interface EligibilityOutcome {
   readonly candidates: readonly Account[];
-  readonly cooling: readonly Account[];
+  readonly softCapacityFallback: boolean;
   readonly failure: SelectionFailure | null;
 }
 
 function evaluateEligibility(input: RouterInput, bucket: ResolvedBucket): EligibilityOutcome {
   const pool = input.accounts.filter((account) => !input.excludeAccountIds.has(account.id));
   if (pool.length === 0) {
-    return { candidates: [], cooling: [], failure: failure("no_accounts", null) };
+    return { candidates: [], softCapacityFallback: false, failure: failure("no_accounts", null) };
   }
   const active = pool.filter((account) => account.status === "ok");
   if (active.length === 0) {
-    return { candidates: [], cooling: [], failure: failure("no_eligible_accounts", null) };
+    return { candidates: [], softCapacityFallback: false, failure: failure("no_eligible_accounts", null) };
   }
   const cooling = active.filter((account) => cooldownRemainingForBucketMs(account, bucket, input.nowMs) > 0);
   const ready = active.filter((account) => cooldownRemainingForBucketMs(account, bucket, input.nowMs) === 0);
   if (ready.length === 0) {
     const retryAfterMs = Math.min(...cooling.map((account) => cooldownRemainingForBucketMs(account, bucket, input.nowMs)));
-    return { candidates: [], cooling, failure: failure("all_cooling_down", retryAfterMs) };
+    return { candidates: [], softCapacityFallback: false, failure: failure("all_cooling_down", retryAfterMs) };
   }
   const maxConcurrent = Math.max(1, Math.floor(input.maxConcurrentPerAccount));
-  const candidates = ready.filter((account) => (input.activeConcurrency.get(account.id) ?? 0) < maxConcurrent);
-  if (candidates.length === 0) {
-    return { candidates: [], cooling, failure: failure("all_at_capacity", null) };
+  const belowCap = ready.filter((account) => (input.activeConcurrency.get(account.id) ?? 0) < maxConcurrent);
+  if (belowCap.length > 0) {
+    return { candidates: belowCap, softCapacityFallback: false, failure: null };
   }
-  return { candidates, cooling, failure: null };
+  if (!input.softConcurrency) {
+    return { candidates: [], softCapacityFallback: false, failure: failure("all_at_capacity", null) };
+  }
+  return { candidates: ready, softCapacityFallback: true, failure: null };
 }
 
 function windowResetRemainingMs(window: QuotaWindow, nowMs: number): number | null {
@@ -339,22 +342,6 @@ function pickResetDrain(
   return pickBelowReserve(ordered, bucket, "reset_drain_below_reserve", "reset_drain_unknown_quota");
 }
 
-function pickHighestRemaining(candidates: readonly Account[], bucket: ResolvedBucket): SelectionResult {
-  const ordered = [...candidates].sort(compareAccountOrder);
-  const knownPositive = ordered
-    .map((account) => ({ account, remaining: effectiveFor(account, bucket) }))
-    .filter((entry): entry is { account: Account; remaining: number } => entry.remaining !== null && entry.remaining > 0);
-  if (knownPositive.length > 0) {
-    const best = knownPositive.reduce((winner, entry) => (entry.remaining > winner.remaining ? entry : winner));
-    return success(best.account, bucket, "highest_remaining", best.remaining);
-  }
-  const unknown = ordered.find((account) => effectiveFor(account, bucket) === null);
-  if (unknown !== undefined) {
-    return success(unknown, bucket, "unknown_quota_fallback", null);
-  }
-  return failure("all_exhausted", null);
-}
-
 function soonExpiringResetMs(account: Account, bucket: ResolvedBucket, nowMs: number): number | null {
   if (account.quota === null) return null;
   const { fiveHour, weekly } = selectBucketWindows(account.quota, bucket);
@@ -387,6 +374,7 @@ interface AutoCandidateMetric {
   readonly account: Account;
   readonly remaining: number | null;
   readonly activeLoad: number;
+  readonly openSessions: number;
   readonly soonResetMs: number | null;
   readonly earliestResetMs: number | null;
 }
@@ -397,6 +385,7 @@ function pickAutoBelowReserve(withMetrics: readonly AutoCandidateMetric[], bucke
     .sort((left, right) =>
       left.activeLoad - right.activeLoad ||
       right.remaining - left.remaining ||
+      left.openSessions - right.openSessions ||
       (left.earliestResetMs ?? Number.POSITIVE_INFINITY) - (right.earliestResetMs ?? Number.POSITIVE_INFINITY) ||
       compareAccountOrder(left.account, right.account),
     );
@@ -405,27 +394,23 @@ function pickAutoBelowReserve(withMetrics: readonly AutoCandidateMetric[], bucke
   }
   const unknown = withMetrics
     .filter((entry) => entry.remaining === null)
-    .sort((left, right) => left.activeLoad - right.activeLoad || compareAccountOrder(left.account, right.account));
+    .sort((left, right) => left.activeLoad - right.activeLoad ||
+      left.openSessions - right.openSessions || compareAccountOrder(left.account, right.account));
   if (unknown.length > 0) {
     return success(unknown[0].account, bucket, "auto_unknown_quota", null);
   }
   return failure("all_exhausted", null);
 }
 
-function pickAuto(
-  candidates: readonly Account[],
-  bucket: ResolvedBucket,
-  reservePct: number,
-  activeConcurrency: ReadonlyMap<string, number>,
-  maxConcurrentPerAccount: number,
-  nowMs: number,
-): SelectionResult {
+function pickAuto(candidates: readonly Account[], bucket: ResolvedBucket, input: RouterInput): SelectionResult {
+  const { reservePct, maxConcurrentPerAccount, activeConcurrency, nowMs } = input;
   const reserveFloor = clampPercent(reservePct);
   const maxConcurrent = Math.max(1, Math.floor(maxConcurrentPerAccount));
   const withMetrics: AutoCandidateMetric[] = candidates.map((account) => ({
     account,
     remaining: effectiveFor(account, bucket),
     activeLoad: Math.max(0, activeConcurrency.get(account.id) ?? 0),
+    openSessions: input.openSessions?.get(account.id) ?? 0,
     soonResetMs: soonExpiringResetMs(account, bucket, nowMs),
     earliestResetMs: activeBucketResetRemainingMs(account, bucket, nowMs),
   }));
@@ -435,7 +420,8 @@ function pickAuto(
   const expiring = aboveReserve
     .filter((entry): entry is AutoCandidateMetric & { remaining: number; soonResetMs: number } => entry.soonResetMs !== null)
     .sort((left, right) =>
-      left.soonResetMs - right.soonResetMs || left.activeLoad - right.activeLoad || right.remaining - left.remaining || compareAccountOrder(left.account, right.account),
+      left.soonResetMs - right.soonResetMs || left.activeLoad - right.activeLoad || right.remaining - left.remaining ||
+      left.openSessions - right.openSessions || compareAccountOrder(left.account, right.account),
     );
   if (expiring.length > 0) {
     return success(expiring[0].account, bucket, "auto_reset_drain", expiring[0].remaining);
@@ -446,6 +432,7 @@ function pickAuto(
       .sort((left, right) =>
         right.score - left.score ||
         left.activeLoad - right.activeLoad ||
+        left.openSessions - right.openSessions ||
         (left.earliestResetMs ?? Number.POSITIVE_INFINITY) - (right.earliestResetMs ?? Number.POSITIVE_INFINITY) ||
         compareAccountOrder(left.account, right.account),
       );
@@ -454,12 +441,24 @@ function pickAuto(
   return pickAutoBelowReserve(withMetrics, bucket);
 }
 
-function pickByPolicy(input: RouterInput, candidates: readonly Account[], bucket: ResolvedBucket): SelectionResult {
+function pickByPolicy(input: RouterInput, eligibility: EligibilityOutcome, bucket: ResolvedBucket): SelectionResult {
+  const { candidates, softCapacityFallback } = eligibility;
+  if (softCapacityFallback) {
+    const [best] = candidates.map(account => ({
+      account, remaining: effectiveFor(account, bucket),
+      activeLoad: input.activeConcurrency.get(account.id) ?? 0,
+      openSessions: input.openSessions?.get(account.id) ?? 0,
+    })).filter(entry => entry.remaining !== 0).sort((left, right) =>
+      left.activeLoad - right.activeLoad || left.openSessions - right.openSessions ||
+      (right.remaining ?? 0) - (left.remaining ?? 0) || compareAccountOrder(left.account, right.account));
+    const reason = input.policy === "auto" ? "auto_soft_capacity" : "soft_capacity";
+    return best ? success(best.account, bucket, reason, best.remaining) : failure("all_exhausted", null);
+  }
   const preferred = pickPreferred(candidates, bucket, input.reservePct, input.preferredAccountId);
   if (preferred !== null) return preferred;
   switch (input.policy) {
-    case "auto": return pickAuto(candidates, bucket, input.reservePct, input.activeConcurrency, input.maxConcurrentPerAccount, input.nowMs);
-    case "highest_remaining": return pickHighestRemaining(candidates, bucket);
+    case "auto": return pickAuto(candidates, bucket, input);
+    case "highest_remaining": return pickBelowReserve([...candidates].sort(compareAccountOrder), bucket, "highest_remaining", "unknown_quota_fallback");
     case "reset_drain": return pickResetDrain(candidates, bucket, input.reservePct, input.nowMs);
     case "fill_first": return pickFillFirst(candidates, bucket, input.reservePct, input.preferEarlierReset !== false, input.nowMs);
   }
@@ -467,7 +466,7 @@ function pickByPolicy(input: RouterInput, candidates: readonly Account[], bucket
 
 /**
  * Pure zero-I/O account selector (FCIS core).
- * Unknown quota snapshots are usable, but always rank below known positive accounts.
+ * Unknown quota snapshots are usable. Soft admission ranks load before available quota.
  */
 export function selectAccount(input: RouterInput): SelectionResult {
   const bucket = resolveRoutingBucket(input.bucket, null);
@@ -475,7 +474,7 @@ export function selectAccount(input: RouterInput): SelectionResult {
   if (eligibility.failure !== null) {
     return eligibility.failure;
   }
-  const picked = pickByPolicy(input, eligibility.candidates, bucket);
+  const picked = pickByPolicy(input, eligibility, bucket);
   if (picked.ok || picked.reason !== "all_exhausted") {
     return picked;
   }

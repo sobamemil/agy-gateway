@@ -41,6 +41,10 @@ input.on("line", line => {
     ]}});
   }
   if (params.sessionId !== sessionId) return send({id,error:{code:-1,message:"wrong session"}});
+  if (scenario === "active-cancel" && method === "session/cancel") {
+    return send({id:7,result:{stopReason:"cancelled"}});
+  }
+  if (scenario === "active-cancel" && id === 7) return;
   if (method !== "session/prompt") return send({id,result:{}});
   if (id === 7 && (home === "alpha" || scenario === "hops")) {
     if (scenario === "crash") {
@@ -88,18 +92,22 @@ async function openSession(t: TestContext, scenario: string) {
     seedAccount(harness, "omega");
   }
   const selections: Array<{ model?: string; excludeAccountIds?: string[] }> = [];
+  const events: Array<{ event: string; sessionId: string; accountId: string }> = [];
   harness.gateway.server.on("request", request => {
-    if (request.url === "/api/router/select") {
+    const target = request.url === "/api/events/acp" ? events : selections;
+    if (request.url === "/api/events/acp" || request.url === "/api/router/select") {
       const chunks: Buffer[] = [];
       request.on("data", chunk => chunks.push(chunk));
-      request.on("end", () => selections.push(JSON.parse(Buffer.concat(chunks).toString())));
+      request.on("end", () => target.push(JSON.parse(Buffer.concat(chunks).toString())));
     }
   });
   const binary = join(harness.root, "fixture.cjs");
   const tracePath = join(harness.root, "calls");
   writeFileSync(binary, fake, { mode: 0o755 });
   const trace = (): Trace[] => readFileSync(tracePath, "utf8").trim().split("\n").map(line => JSON.parse(line));
-  const args = scenario === "opt-out" ? ["--no-failover"] : [];
+  const flags = new Map([["opt-out", "--no-failover"], ["legacy", "--legacy-models"]]);
+  const flag = flags.get(scenario);
+  const args = flag ? [flag] : [];
   const child = spawn(process.execPath, [cli, ...args], {
     env: { ...process.env, AGY_BIN: binary, AGY_GATEWAY_URL: harness.baseUrl, TRACE_PATH: tracePath, SCENARIO: scenario },
   });
@@ -128,7 +136,7 @@ async function openSession(t: TestContext, scenario: string) {
   await request(1, "initialize", { protocolVersion: 1 });
   const session = await request(2, "session/new", { cwd: "/tmp", mcpServers: [], _meta: { test: true } });
   assert.equal(session.result?.sessionId, virtual);
-  assert.equal(session.result?.models, undefined);
+  assert.deepEqual(session.result?.models, scenario === "legacy" ? {} : undefined);
   await request(3, "session/set_config_option", { sessionId: virtual, configId: "model", value: "gemini-4-carbon" });
   await request(4, "session/set_config_option", { sessionId: virtual, configId: "thought_level", value: "high" });
   await request(5, "session/set_mode", { sessionId: virtual, modeId: "plan" });
@@ -142,7 +150,7 @@ async function openSession(t: TestContext, scenario: string) {
     const overview = await harness.http("/api/overview");
     assert.equal((overview.body as { activeRequests: number }).activeRequests, 0);
   }
-  return { trace, prompt, request, updates, harness, finish, send, child, selections };
+  return { trace, prompt, request, updates, harness, finish, send, child, selections, events };
 }
 
 for (const scenario of ["retry", "crash", "executor"]) {
@@ -166,6 +174,15 @@ for (const scenario of ["retry", "crash", "executor"]) {
     assert.equal(loaded.result?.sessionId, virtual);
     assert.equal(loaded.result?.models, undefined);
     await session.finish();
+    const [first, second] = session.events.filter(entry => entry.event === "session_start");
+    assert.notEqual(first.sessionId, second.sessionId);
+    assert.deepEqual(session.events.map(({ event, accountId, sessionId }) => [event, accountId, sessionId]), [
+      ...["session_start", "turn_start", "turn_end", "turn_start", "turn_end", "account_error"]
+        .map(event => [event, "acc-alpha", first.sessionId]),
+      ...["session_start", "turn_start", "turn_end", "session_end"]
+        .map(event => [event, "acc-beta", second.sessionId]),
+    ]);
+    assert.equal(session.harness.gateway.context.tracker.sessionSnapshot().size, 0);
   });
 }
 
@@ -206,7 +223,7 @@ for (const scenario of ["partial", "tool-end"]) {
   });
 }
 
-for (const scenario of ["exhausted", "bootstrap", "opt-out", "hops"] as const) {
+for (const scenario of ["exhausted", "bootstrap", "opt-out", "legacy", "hops"] as const) {
   test("ACP bounded failure handling for " + scenario, { timeout: 10000 }, async (t) => {
     const session = await openSession(t, scenario);
     const reply = await session.prompt(7, "second");
@@ -214,14 +231,47 @@ for (const scenario of ["exhausted", "bootstrap", "opt-out", "hops"] as const) {
     assert.doesNotMatch(reply.error.message, /private/);
     const trace = session.trace();
     const starts = trace.filter(call => call.method === "initialize");
-    const count = { exhausted: 1, bootstrap: 2, "opt-out": 1, hops: 3 };
+    const count = { exhausted: 1, bootstrap: 2, "opt-out": 1, legacy: 1, hops: 3 };
     assert.equal(starts.length, count[scenario]);
-    if (scenario === "opt-out") {
+    if (scenario === "opt-out" || scenario === "legacy") {
       assert.equal(reply.error.message, "429 quota exhausted");
     }
     await session.finish(scenario === "bootstrap" || scenario === "exhausted");
+    if (scenario === "opt-out" || scenario === "legacy") {
+      assert.deepEqual(session.events.map(entry => entry.event),
+        ["session_start", "turn_start", "turn_end", "turn_start", "turn_end", "session_end"]);
+    }
   });
 }
+
+test("session/cancel settles the current turn and keeps the child for the next prompt", { timeout: 10000 }, async t => {
+  const session = await openSession(t, "active-cancel");
+  const { tracker } = session.harness.gateway.context;
+  const started = Promise.withResolvers<void>();
+  const ended = Promise.withResolvers<void>();
+  session.harness.gateway.server.on("request", (request, response) => {
+    if (request.url === "/api/events/acp") {
+      response.on("finish", () => {
+        if (session.events.filter(entry => entry.event === "turn_start").length === 2) {
+          if (tracker.total() === 1) {
+            started.resolve();
+          } else {
+            ended.resolve();
+          }
+        }
+      });
+    }
+  });
+  const reply = session.prompt(7, "wait");
+  await started.promise;
+  session.send(undefined, "session/cancel", { sessionId: virtual });
+  assert.equal((await reply).result?.stopReason, "cancelled");
+  await ended.promise;
+  assert.equal(tracker.total(), 0);
+  assert.equal((await session.prompt(8, "continue")).result?.stopReason, "end_turn");
+  await session.finish();
+  assert.equal(session.selections.length, 1);
+});
 
 test("session/cancel interrupts replacement setup and releases the new lease", { timeout: 10000 }, async (t) => {
   const session = await openSession(t, "cancel");

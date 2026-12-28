@@ -77,10 +77,15 @@ test("ACP routing: select endpoint respects buckets, policy, concurrency events,
   assert.equal((await select(harness, "bucket=gemini&model=--bad")).status, 400);
 
   assert.equal(await postAcpEvent(harness, { event: "session_start", sessionId: "sess-1", accountId: "acc-alpha" }), 202);
+  assert.equal(await alphaConcurrency(harness), 0);
+  assert.equal(await postAcpEvent(harness, { event: "turn_start", sessionId: "sess-1", accountId: "acc-alpha" }), 202);
   assert.equal(await alphaConcurrency(harness), 1);
   assert.equal(await postAcpEvent(harness, { event: "session_start", sessionId: "sess-2", accountId: "acc-alpha" }), 202);
   assert.equal(await postAcpEvent(harness, { event: "session_start", sessionId: "sess-2", accountId: "acc-alpha" }), 202);
-  assert.equal(await alphaConcurrency(harness), 2, "duplicate session_start events must be idempotent");
+  assert.equal(await alphaConcurrency(harness), 1);
+  assert.equal(await postAcpEvent(harness, { event: "turn_start", sessionId: "sess-2", accountId: "acc-alpha" }), 202);
+  assert.equal(await alphaConcurrency(harness), 2);
+  assert.equal(harness.gateway.context.tracker.sessionSnapshot().get("acc-alpha"), 2);
 
   const atCapacity = await select(harness, "interface=acp&bucket=gemini");
   assert.equal((atCapacity.body as SelectionOk).account.alias, "beta");
@@ -122,6 +127,8 @@ test("ACP routing: select endpoint respects buckets, policy, concurrency events,
   assert.equal(highestBody.reason, "highest_remaining");
   assert.equal(highestBody.account.alias, "alpha");
   assert.equal(await postAcpEvent(harness, { event: "session_start", sessionId: "sess-h1", accountId: "acc-alpha" }), 202);
+  assert.equal(await alphaConcurrency(harness), 0);
+  assert.equal(await postAcpEvent(harness, { event: "turn_start", sessionId: "sess-h1", accountId: "acc-alpha" }), 202);
   const capped = await select(harness, "interface=acp&bucket=gemini");
   assert.equal((capped.body as SelectionOk).account.alias, "beta");
   assert.equal(await postAcpEvent(harness, { event: "session_end", sessionId: "sess-h1", accountId: "acc-alpha" }), 202);
@@ -166,6 +173,7 @@ test("account_error checks the lease, masks secrets, applies cooldown once and r
   const failure = { ...lease, event: "account_error", errorKind: "rate_limit", error: "429 token=hidden",
     model: "gemini-4-neon", failoverAttempts: 1 };
   assert.equal(await postAcpEvent(harness, { ...lease, event: "session_start" }), 202);
+  assert.equal(await postAcpEvent(harness, { ...lease, event: "turn_start" }), 202);
   assert.equal(await postAcpEvent(harness, { ...failure, accountId: "acc-beta" }), 409);
   assert.equal(await postAcpEvent(harness, { ...failure, errorKind: "bogus" }), 400);
   assert.equal(await alphaConcurrency(harness), 1);
@@ -200,10 +208,12 @@ test("ACP failures respect protected states and optional lease retention", async
     ["tos_error", "authentication", "tos_error"],
   ] as const) {
     store.updateAccount(lease.accountId, { status: start });
+    assert.equal(await postAcpEvent(harness, { ...lease, event: "turn_start" }), 202);
     const event = { ...lease, event: "account_error", errorKind, releaseSession: false };
     assert.equal(await postAcpEvent(harness, event), 202);
     assert.equal(store.getAccount(lease.accountId)?.status, end);
-    assert.equal(await alphaConcurrency(harness), 1);
+    assert.equal(await alphaConcurrency(harness), 0);
+    assert.equal(harness.gateway.context.tracker.sessionAccountIdOf(lease.sessionId), lease.accountId);
   }
   await postAcpEvent(harness, { ...lease, event: "session_end" });
   assert.equal(await alphaConcurrency(harness), 0);

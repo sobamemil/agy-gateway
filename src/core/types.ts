@@ -1,5 +1,5 @@
 export const APP_NAME = "agy-gateway";
-export const APP_VERSION = "0.5.0";
+export const APP_VERSION = "0.5.1";
 export const DEFAULT_PORT = 2466;
 export const LOOPBACK_HOST = "127.0.0.1";
 export const DEFAULT_RESERVE_PCT = 10;
@@ -198,6 +198,8 @@ export type SelectionResult = SelectionSuccess | SelectionFailure;
 export interface RouterInput {
   readonly accounts: readonly Account[];
   readonly activeConcurrency: ReadonlyMap<string, number>;
+  readonly softConcurrency?: boolean;
+  readonly openSessions?: ReadonlyMap<string, number>;
   readonly bucket: RoutingBucket;
   readonly policy: RoutingPolicy;
   readonly reservePct: number;

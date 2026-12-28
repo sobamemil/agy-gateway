@@ -1,6 +1,6 @@
 {
   "name": "agy-gateway",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Local multi-account gateway and ACP multiplexer for the official agy CLI",
   "license": "MIT",
   "repository": {

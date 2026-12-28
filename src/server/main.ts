@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import { redactedErrorMessage } from "../core/redact.js";
 import { APP_VERSION, DEFAULT_PORT, LOOPBACK_HOST } from "../core/types.js";
-import { createGateway, type Gateway } from "./app.js";
+import { parseTerminalArgs, terminalText, USAGE } from "../cli/terminal-core.js";
+import type { Gateway } from "./app.js";
 
 const MAX_PORT = 65_535;
 // Exceeds the worst-case cleanup budget: poller probe (10s + 20s) + login kill (1.5s) + server drain (3s).
@@ -22,7 +23,7 @@ function formatHostForUrl(host: string): string {
   return host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
 }
 
-function createFromEnvironment(): Gateway | null {
+async function createFromEnvironment(): Promise<Gateway | null> {
   const port = parsePort(process.env.AGY_GATEWAY_PORT);
   if (port === null) {
     console.error(`[agy-gateway] AGY_GATEWAY_PORT must be an integer between 0 and ${MAX_PORT}.`);
@@ -34,6 +35,7 @@ function createFromEnvironment(): Gateway | null {
   const gatewayHome = process.env.AGY_GATEWAY_HOME?.trim() || undefined;
   const dbPath = process.env.AGY_GATEWAY_DB_PATH?.trim() || undefined;
   try {
+    const { createGateway } = await import("./app.js");
     return createGateway({ host, port, allowNonLoopback, authToken, gatewayHome, dbPath, startPoller: true });
   } catch (error) {
     console.error(`[agy-gateway] failed to initialize: ${redactedErrorMessage(error, 400)}`);
@@ -41,8 +43,8 @@ function createFromEnvironment(): Gateway | null {
   }
 }
 
-async function run(): Promise<void> {
-  const gateway = createFromEnvironment();
+async function serve(): Promise<void> {
+  const gateway = await createFromEnvironment();
   if (gateway === null) {
     process.exit(1);
   }
@@ -91,4 +93,19 @@ async function run(): Promise<void> {
   });
 }
 
-await run();
+try {
+  const options = parseTerminalArgs(process.argv.slice(2));
+  if (options.version) {
+    console.log(`agy-gateway ${APP_VERSION}`);
+  } else if (options.help) {
+    console.log(USAGE);
+  } else if (options.command === "serve") {
+    await serve();
+  } else {
+    const { runTerminal } = await import("../cli/terminal.js");
+    process.exitCode = await runTerminal(options);
+  }
+} catch (error) {
+  console.error(`[agy-gateway] ${terminalText(redactedErrorMessage(error, 400))}`);
+  process.exitCode = 1;
+}

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { lstatSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -45,10 +46,13 @@ test("B9: router select masks proxy credentials while ACP CLI spawns agy with th
     assert.equal(selected.text.includes("supersecret"), false);
     assert.equal(selected.text.includes("alice"), false);
 
+    writeFileSync(join(harness.hostHome, ".gitconfig"), "fixture");
     const env: NodeJS.ProcessEnv = {
       ...process.env,
       ...harness.fake.env,
       AGY_BIN: harness.fake.scriptPath,
+      HOME: harness.hostHome,
+      AGY_GATEWAY_HOME: harness.gatewayHome,
       AGY_GATEWAY_URL: harness.baseUrl,
       AGY_GATEWAY_DB_PATH: join(harness.gatewayHome, "state.db"),
     };
@@ -56,6 +60,7 @@ test("B9: router select masks proxy credentials while ACP CLI spawns agy with th
     const result = await runAcpCli(["--bucket", "gemini"], env, payload);
     assert.equal(result.code, 0, result.stderr);
     assert.equal(result.stdout, payload);
+    assert.ok(lstatSync(join(harness.accountsRoot, "alpha", ".gitconfig")).isSymbolicLink());
     assert.equal(result.stderr.includes("ExperimentalWarning"), false);
     assert.equal(result.stderr.includes("supersecret"), true, "spawned agy must get raw proxy credentials from DB");
     const call = harness.fake

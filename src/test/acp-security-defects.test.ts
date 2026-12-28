@@ -124,6 +124,8 @@ test("D4: active ACP turn shares /v1 limit, cleans up on ENOENT, and never fails
       ...process.env,
       ...harness.fake.env,
       AGY_BIN: join(harness.root, "does-not-exist"),
+      HOME: harness.hostHome,
+      AGY_GATEWAY_HOME: harness.gatewayHome,
       AGY_GATEWAY_URL: harness.baseUrl,
       AGY_GATEWAY_DB_PATH: join(harness.gatewayHome, "state.db"),
     });
@@ -214,6 +216,8 @@ test("D5 & D6: proxy failure blocks launch, Bearer auth enforced, no redirects/4
     const okRun = await runAcpCli(["--bucket", "gemini"], {
       ...process.env,
       AGY_BIN: envCheckBin,
+      HOME: harness.hostHome,
+      AGY_GATEWAY_HOME: harness.gatewayHome,
       AGY_GATEWAY_URL: harness.baseUrl,
       AGY_GATEWAY_DB_PATH: join(harness.gatewayHome, "state.db"),
       AGY_GATEWAY_AUTH_TOKEN: token,
@@ -227,6 +231,8 @@ test("D5 & D6: proxy failure blocks launch, Bearer auth enforced, no redirects/4
     const wrongAuthRun = await runAcpCli(["--bucket", "gemini"], {
       ...process.env,
       AGY_BIN: envCheckBin,
+      HOME: harness.hostHome,
+      AGY_GATEWAY_HOME: harness.gatewayHome,
       AGY_GATEWAY_URL: harness.baseUrl,
       AGY_GATEWAY_DB_PATH: join(harness.gatewayHome, "state.db"),
       AGY_GATEWAY_AUTH_TOKEN: "wrong-token-value",
@@ -277,6 +283,8 @@ test("D5 & D6: proxy failure blocks launch, Bearer auth enforced, no redirects/4
     const missingDbRun = await runAcpCli(["--bucket", "gemini"], {
       ...process.env,
       AGY_BIN: envCheckBin,
+      HOME: harness.hostHome,
+      AGY_GATEWAY_HOME: harness.gatewayHome,
       AGY_GATEWAY_URL: harness.baseUrl,
       AGY_GATEWAY_DB_PATH: join(envCheckDir, "missing-state.db"),
       AGY_GATEWAY_AUTH_TOKEN: token,
@@ -296,6 +304,8 @@ test("D5 & D6: proxy failure blocks launch, Bearer auth enforced, no redirects/4
       const mismatchRun = await runAcpCli(["--bucket", "gemini"], {
         ...process.env,
         AGY_BIN: envCheckBin,
+        HOME: harness.hostHome,
+        AGY_GATEWAY_HOME: harness.gatewayHome,
         AGY_GATEWAY_URL: harness.baseUrl,
         AGY_GATEWAY_DB_PATH: join(otherHarness.gatewayHome, "state.db"),
         AGY_GATEWAY_AUTH_TOKEN: token,
@@ -313,6 +323,8 @@ test("D5 & D6: proxy failure blocks launch, Bearer auth enforced, no redirects/4
     const corruptRun = await runAcpCli(["--bucket", "gemini"], {
       ...process.env,
       AGY_BIN: envCheckBin,
+      HOME: harness.hostHome,
+      AGY_GATEWAY_HOME: harness.gatewayHome,
       AGY_GATEWAY_URL: harness.baseUrl,
       AGY_GATEWAY_DB_PATH: corruptDbPath,
       AGY_GATEWAY_AUTH_TOKEN: token,

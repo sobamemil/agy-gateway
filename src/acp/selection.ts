@@ -1,6 +1,7 @@
 export interface SelectedAccount {
   readonly id: string;
   readonly alias: string;
+  readonly mode?: "host" | "isolated";
   readonly homePath: string;
   readonly proxyUrl: string | null;
   readonly hasProxyAuth?: boolean;
@@ -20,7 +21,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function parseSelectedAccount(raw: unknown): SelectedAccount | null {
+export function parseSelectedAccount(raw: unknown): SelectedAccount | null {
   if (!isRecord(raw)) {
     return null;
   }
@@ -32,6 +33,10 @@ function parseSelectedAccount(raw: unknown): SelectedAccount | null {
     typeof raw.homePath !== "string" ||
     raw.homePath.length === 0
   ) {
+    return null;
+  }
+  const mode = raw.mode;
+  if (mode !== undefined && mode !== "isolated" && mode !== "host") {
     return null;
   }
   let proxyUrl: string | null = null;
@@ -54,7 +59,7 @@ function parseSelectedAccount(raw: unknown): SelectedAccount | null {
   if (hasProxyAuth && proxyUrl === null) {
     return null;
   }
-  return { id: raw.id, alias: raw.alias, homePath: raw.homePath, proxyUrl, ...(hasProxyAuth ? { hasProxyAuth } : {}) };
+  return { id: raw.id, alias: raw.alias, mode, homePath: raw.homePath, proxyUrl, ...(hasProxyAuth ? { hasProxyAuth } : {}) };
 }
 
 export function acpSelectionFromPayload(payload: unknown): AcpSelection | null {

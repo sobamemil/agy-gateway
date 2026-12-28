@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
 import type { Writable } from "node:stream";
 import { buildIsolatedEnv, resolveAgyBinary } from "../cli/agy-env.js";
+import { homeForLaunch } from "../cli/isolated-home.js";
 import { resolveRoutingBucket } from "../core/quota.js";
 import { redactAndTrim, redactedErrorMessage } from "../core/redact.js";
 import type { AgyErrorClassification, RoutingBucket } from "../core/types.js";
@@ -121,6 +122,9 @@ export class AcpChild {
       postAcpEvent(gatewayUrl.baseUrl, { ...args, sessionId, accountId: account.id }, authToken);
     try {
       signal.throwIfAborted();
+      if (!account.mode) {
+        throw new Error("Gateway daemon returned no account mode.");
+      }
       if (excluded.includes(account.id)) {
         throw new Error("Daemon selected an excluded account.");
       }
@@ -129,7 +133,7 @@ export class AcpChild {
         throw new Error(proxy.error);
       }
       signal.throwIfAborted();
-      const env = buildIsolatedEnv({ homePath: account.homePath, proxyUrl: proxy.proxyUrl });
+      const env = buildIsolatedEnv({ ...account, homePath: homeForLaunch(account), proxyUrl: proxy.proxyUrl });
       return new AcpChild(account.id, event, options, env, onLine);
     } catch (error) {
       await event({ event: "session_release", bucket, exitCode: null });

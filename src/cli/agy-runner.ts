@@ -13,7 +13,7 @@ import { classifyAgyError, parseUsageJson } from "../core/quota.js";
 import { redactAndTrim, redactedErrorMessage } from "../core/redact.js";
 import type { AgyErrorClassification, LoginStatusResult, UsageFetchResult } from "../core/types.js";
 import { buildIsolatedEnv, buildPrintArgs, resolveAgyBinary, type AccountProcessTarget } from "./agy-env.js";
-import { defaultAccountsRoot, defaultSandboxCwd, ensureSandboxCwd } from "./isolated-home.js";
+import { defaultAccountsRoot, defaultSandboxCwd, ensureSandboxCwd, homeForLaunch } from "./isolated-home.js";
 import {
   DEFAULT_PRINT_TIMEOUT_MS,
   KILL_ESCALATION_MS,
@@ -428,7 +428,8 @@ export class AgyRunner {
   }
 
   envFor(account: AccountProcessTarget): NodeJS.ProcessEnv {
-    return buildIsolatedEnv(account, this.baseEnv);
+    const homePath = homeForLaunch(account, this);
+    return buildIsolatedEnv({ ...account, homePath }, this.baseEnv);
   }
 
   async checkLoginStatus(account: AccountProcessTarget): Promise<LoginStatusResult> {

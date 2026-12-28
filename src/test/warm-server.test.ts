@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -75,10 +75,12 @@ test("warm server: host mode is never touched; isolated start/status/reuse/idle-
       default: { autoAuth: true },
       homes: { alpha: { server: { active: false, startFails: false } } },
     });
+    writeFileSync(join(fixture.host.homePath, ".gitconfig"), "fixture");
     assert.equal(await fixture.manager.ensureWarm(fixture.host), false);
     assert.deepEqual(serverCalls(fixture.fake), [], "host mode must never run agy server");
 
     assert.equal(await fixture.manager.ensureWarm(fixture.isolated), true);
+    assert.ok(lstatSync(join(fixture.isolated.homePath, ".gitconfig")).isSymbolicLink());
     assert.deepEqual(serverCalls(fixture.fake), ["alpha:status", "alpha:start"], "inactive status triggers one start");
     assert.equal(fixture.manager.getStats().active, 1);
     assert.equal(await fixture.manager.ensureWarm(fixture.isolated), true);

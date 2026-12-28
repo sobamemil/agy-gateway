@@ -1,3 +1,5 @@
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { maskProxyUrl, redactedErrorMessage } from "../core/redact.js";
 import { validateProxyUrl } from "../core/settings.js";
 import { DEFAULT_PORT, type AgyErrorKind, type RoutingBucket } from "../core/types.js";
@@ -84,6 +86,35 @@ function buildDaemonHeaders(authToken: string | null, extra: Readonly<Record<str
   return authToken === null ? { ...extra } : { ...extra, authorization: `Bearer ${authToken}` };
 }
 
+export function resolveDbPath(env: NodeJS.ProcessEnv = process.env, hostHome: string = homedir()): string {
+  const explicit = env.AGY_GATEWAY_DB_PATH?.trim();
+  if (explicit !== undefined && explicit.length > 0) {
+    return explicit;
+  }
+  const gatewayHome = env.AGY_GATEWAY_HOME?.trim();
+  if (gatewayHome !== undefined && gatewayHome.length > 0) {
+    return join(gatewayHome, "state.db");
+  }
+  return join(hostHome, ".agy-gateway", "state.db");
+}
+
+export async function fetchAccounts(baseUrl: string, token: string | null): Promise<unknown> {
+  const response = await fetch(baseUrl + "/api/accounts", {
+    headers: buildDaemonHeaders(token, { accept: "application/json" }),
+    redirect: "manual",
+    signal: AbortSignal.timeout(SELECT_TIMEOUT_MS),
+  }).catch(() => {
+    throw new Error("Gateway daemon unreachable. Check AGY_GATEWAY_URL and start the daemon.");
+  });
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new Error(`Gateway daemon returned HTTP ${response.status} for /api/accounts.`);
+  }
+  return response.json().catch(() => {
+    throw new Error("Invalid gateway daemon accounts response.");
+  });
+}
+
 function isRedirectStatus(status: number): boolean {
   return status >= 300 && status < 400;
 }
@@ -152,7 +183,7 @@ export async function resolveAcpSelection(
         accept: "application/json",
         "content-type": "application/json",
       }),
-      body: JSON.stringify({ interface: "acp", bucket, sessionId, pid: process.pid, reserve: true, excludeAccountIds, model }),
+      body: JSON.stringify({ interface: "acp", bucket, sessionId, pid: process.pid, reserve: true, softConcurrency: true, excludeAccountIds, model }),
       redirect: "manual",
       signal: AbortSignal.timeout(SELECT_TIMEOUT_MS),
     });

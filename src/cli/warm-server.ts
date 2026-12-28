@@ -76,7 +76,7 @@ export class WarmServerManager {
     this.clock = options.clock ?? Date.now;
   }
 
-  /** Return true when the caller should use `--server`; increments the account's in-flight count. */
+  /** Return true when the caller should use `--server`. Increments the account's in-flight count. */
   async ensureWarm(account: WarmAccount): Promise<boolean> {
     if (account.mode !== "isolated") {
       return false;
@@ -256,7 +256,7 @@ export class WarmServerManager {
   ): Promise<{ readonly ok: boolean; readonly output: string }> {
     try {
       const result = await runCommand(this.runner.binary, ["server", command], {
-        env: this.runner.envFor({ homePath: account.homePath, proxyUrl: account.proxyUrl }),
+        env: this.runner.envFor(account),
         timeoutMs,
         maxOutputCharacters: 8_192,
       });

@@ -7,6 +7,7 @@ import {
   readlinkSync,
   realpathSync,
   symlinkSync,
+  unlinkSync,
   type Stats,
 } from "node:fs";
 import { rm } from "node:fs/promises";
@@ -17,17 +18,25 @@ import { redactedErrorMessage } from "../core/redact.js";
 export const GATEWAY_DIRECTORY = ".agy-gateway";
 export const ACCOUNTS_DIRECTORY = "accounts";
 
-/** Only these shared, read-only customization directories are symlinked into isolated homes. */
-const SHARED_LINK_MAP: readonly { readonly source: string; readonly destination: string }[] = [
-  { source: join(".gemini", "config", "rules"), destination: join(".gemini", "config", "rules") },
-  { source: join(".gemini", "antigravity-cli", "skills"), destination: join(".gemini", "antigravity-cli", "skills") },
-];
-const PRIVATE_DIRECTORIES = [".gemini", join(".gemini", "config"), join(".gemini", "antigravity-cli")] as const;
+// Each link shares the host target, including writes. Keep all parent directories private.
+const SHARED_LINK_MAP = [
+  { path: ".gemini/config/rules", kind: "dir" },
+  { path: ".gemini/config/skills", kind: "dir" },
+  { path: ".gemini/antigravity-cli/skills", kind: "dir" },
+  { path: ".gemini/antigravity-cli/hooks", kind: "dir" },
+  { path: ".gemini/antigravity-cli/knowledge", kind: "dir" },
+  { path: ".gitconfig", kind: "file" },
+  { path: ".gitignore_global", kind: "file" },
+  { path: ".config/git", kind: "dir" },
+  { path: ".ssh", kind: "dir" },
+] as const;
+const PRIVATE_DIRECTORIES = [".gemini", ".gemini/config", ".gemini/antigravity-cli", ".config"];
 const DIRECTORY_MODE = 0o700;
 const MAX_SLUG_CHARACTERS = 32;
 const RANDOM_SUFFIX_BYTES = 3;
 
 export interface IsolatedHomeOptions {
+  readonly mode?: "host" | "isolated";
   readonly accountsRoot?: string;
   readonly hostHome?: string;
 }
@@ -43,7 +52,8 @@ export type PrepareHomeResult =
 export type RemoveHomeResult = { readonly ok: true; readonly removed: boolean } | { readonly ok: false; readonly error: string };
 
 export function defaultGatewayHome(hostHome: string = homedir()): string {
-  return join(hostHome, GATEWAY_DIRECTORY);
+  const override = process.env.AGY_GATEWAY_HOME?.trim();
+  return override ? resolve(override) : join(hostHome, GATEWAY_DIRECTORY);
 }
 
 export function defaultAccountsRoot(hostHome: string = homedir()): string {
@@ -84,130 +94,218 @@ export function validateIsolatedHomePath(accountsRoot: string, homePath: string)
   return { ok: true, relativePath };
 }
 
-function errorCode(error: unknown): string {
-  if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string") {
-    return error.code;
-  }
-  return "";
-}
-
 function lstatIfPresent(path: string): Stats | null {
+  return lstatSync(path, { throwIfNoEntry: false }) ?? null;
+}
+
+export interface HomeIssue {
+  readonly path: string;
+  readonly message: string;
+}
+
+export interface HomeDiagnosis {
+  readonly ok: boolean;
+  readonly issues: readonly HomeIssue[];
+}
+
+function checkDirectory(path: string): boolean {
+  const entry = lstatIfPresent(path);
+  if (entry && !entry.isDirectory()) {
+    throw new Error(`${path} must be a real directory, without symlinks.`);
+  }
+  return entry !== null;
+}
+
+// Stored paths can use the canonical spelling of /var on macOS.
+function resolveIsolatedTarget(homePath: string, options: IsolatedHomeOptions, create: boolean) {
+  if (options.mode === "host") {
+    throw new Error("Refusing to manage a host account.");
+  }
+  const host = resolve(options.hostHome ?? homedir());
+  const realHost = existsSync(host) ? realpathSync(host) : host;
+  const root = resolve(options.accountsRoot ?? defaultAccountsRoot(host));
+  const lexical = validateIsolatedHomePath(root, homePath);
+  const insideHost = validateIsolatedHomePath(host, root);
+  if (insideHost.ok) {
+    const parts = insideHost.relativePath.split(sep);
+    for (let index = 1; index < parts.length; index += 1) {
+      checkDirectory(join(realHost, ...parts.slice(0, index)));
+    }
+  } else {
+    checkDirectory(dirname(root));
+  }
+  const present = checkDirectory(root);
+  if (!present && (!create || !lexical.ok)) {
+    throw new Error("Missing accounts root or invalid isolated home.");
+  }
+  if (!present) {
+    mkdirSync(root, { recursive: true, mode: DIRECTORY_MODE });
+  }
+  checkDirectory(root);
+  const realRoot = realpathSync(root);
+  const validated = lexical.ok ? lexical : validateIsolatedHomePath(realRoot, homePath);
+  if (!validated.ok) {
+    throw new Error(validated.error);
+  }
+  const target = join(realRoot, validated.relativePath);
+  if (realRoot === realHost || validateIsolatedHomePath(realRoot, realHost).ok) {
+    throw new Error("Refusing to manage the host home directory.");
+  }
+  return { realRoot, target, relativePath: validated.relativePath, hostHome: host, realHost };
+}
+
+function inspectDirectories(
+  root: string, relativePath: string, repair: boolean, issues: HomeIssue[],
+): void {
+  const components = relativePath.split(sep);
+  const paths = components.map((_, index) => join(root, ...components.slice(0, index + 1)));
+  const home = join(root, relativePath);
+  for (const path of [...paths, ...PRIVATE_DIRECTORIES.map(name => join(home, name))]) {
+    if (!checkDirectory(path)) {
+      if (!repair) {
+        issues.push({ path, message: "Missing private directory. Run doctor --fix." });
+        continue;
+      }
+      try {
+        mkdirSync(path, { mode: DIRECTORY_MODE });
+      } catch (error) {
+        // A concurrent launch can create the same directory. Recheck its kind before chmod.
+        if (!checkDirectory(path)) {
+          throw error;
+        }
+      }
+    }
+    if (process.platform !== "win32" && (lstatSync(path).mode & 0o7777) !== DIRECTORY_MODE) {
+      if (repair) {
+        chmodSync(path, DIRECTORY_MODE);
+      } else {
+        issues.push({ path, message: "Expected mode 0700. Run doctor --fix." });
+      }
+    }
+  }
+}
+
+function safeSource(hostHome: string, entry: typeof SHARED_LINK_MAP[number]): boolean {
+  const components = entry.path.split("/");
+  for (let index = 0; index < components.length; index += 1) {
+    const info = lstatIfPresent(join(hostHome, ...components.slice(0, index + 1)));
+    const directory = index < components.length - 1 || entry.kind === "dir";
+    if (!info || !(directory ? info.isDirectory() : info.isFile())) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function unlinkSharedLink(path: string): void {
   try {
-    return lstatSync(path);
+    unlinkSync(path);
   } catch (error) {
-    if (errorCode(error) === "ENOENT") {
-      return null;
+    if (lstatIfPresent(path)) {
+      throw error;
     }
-    throw error;
   }
 }
 
-function ensureSafeAccountsRoot(accountsRoot: string): string {
-  const existing = lstatIfPresent(accountsRoot);
-  if (existing === null) {
-    mkdirSync(accountsRoot, { recursive: true, mode: DIRECTORY_MODE });
-  }
-  const created = lstatSync(accountsRoot);
-  if (created.isSymbolicLink() || !created.isDirectory()) {
-    throw new Error("Accounts root must be a real directory (not a symlink).");
-  }
-  chmodSync(accountsRoot, DIRECTORY_MODE);
-  return realpathSync(accountsRoot);
-}
-
-interface ResolvedIsolatedTarget {
-  readonly realRoot: string;
-  readonly target: string;
-  readonly relativePath: string;
-}
-
-type ResolveTargetResult =
-  | { readonly ok: true; readonly value: ResolvedIsolatedTarget }
-  | { readonly ok: false; readonly error: string };
-
-/**
- * Validate both lexical and canonical spellings. On macOS /var is a symlink to /private/var,
- * so a stored canonical homePath must still validate against a lexical accountsRoot.
- */
-function resolveIsolatedTarget(accountsRoot: string, homePath: string): ResolveTargetResult {
-  const lexicalRoot = resolve(accountsRoot);
-  const lexicalTarget = resolve(homePath);
-  const lexicalValidation = validateIsolatedHomePath(lexicalRoot, lexicalTarget);
-  if (!existsSync(lexicalRoot)) {
-    if (!lexicalValidation.ok) {
-      return lexicalValidation;
+function ensureSharedLink(source: string, destination: string, kind: "dir" | "file"): void {
+  try {
+    symlinkSync(source, destination, kind);
+  } catch (error) {
+    if (!lstatIfPresent(destination)?.isSymbolicLink() || readlinkSync(destination) !== source) {
+      throw error;
     }
-    const realRoot = ensureSafeAccountsRoot(accountsRoot);
-    return { ok: true, value: { realRoot, target: join(realRoot, lexicalValidation.relativePath), relativePath: lexicalValidation.relativePath } };
   }
-  const realRoot = ensureSafeAccountsRoot(accountsRoot);
-  if (lexicalValidation.ok) {
-    return { ok: true, value: { realRoot, target: join(realRoot, lexicalValidation.relativePath), relativePath: lexicalValidation.relativePath } };
-  }
-  const canonicalValidation = validateIsolatedHomePath(realRoot, lexicalTarget);
-  if (!canonicalValidation.ok) {
-    return lexicalValidation;
-  }
-  return { ok: true, value: { realRoot, target: join(realRoot, canonicalValidation.relativePath), relativePath: canonicalValidation.relativePath } };
 }
 
-function linkSharedCustomizations(homePath: string, hostHome: string): string[] {
+function inspectLinks(home: string, host: string, repair: boolean, issues: HomeIssue[]): string[] {
   const linked: string[] = [];
   for (const entry of SHARED_LINK_MAP) {
-    const source = resolve(hostHome, entry.source);
-    const destination = join(homePath, entry.destination);
-    if (!existsSync(source)) {
-      continue;
-    }
+    const source = join(host, entry.path);
+    const destination = join(home, entry.path);
+    const allowed = safeSource(host, entry);
     const current = lstatIfPresent(destination);
-    if (current !== null) {
-      if (current.isSymbolicLink() && resolve(readlinkSync(destination)) === source) {
-        linked.push(source);
+    if (current && !current.isSymbolicLink()) {
+      if (allowed) {
+        issues.push({ path: entry.path, message: "Local content blocks sharing. Inspect manually." });
       }
       continue;
     }
-    symlinkSync(source, destination, "dir");
-    linked.push(source);
+    if (current) {
+      if (allowed && readlinkSync(destination) === source) {
+        linked.push(source);
+        continue;
+      }
+      if (!repair) {
+        const problem = existsSync(destination) ? "Unexpected" : "Dangling";
+        issues.push({ path: entry.path, message: `${problem} symlink. Run doctor --fix.` });
+        continue;
+      }
+      unlinkSharedLink(destination);
+    }
+    if (allowed) {
+      if (repair) {
+        ensureSharedLink(source, destination, entry.kind);
+        linked.push(source);
+      } else {
+        issues.push({ path: entry.path, message: "Missing shared link. Run doctor --fix." });
+      }
+    }
   }
   return linked;
 }
 
-/**
- * Create an isolated account HOME (0700) and symlink ONLY shared read-only customization dirs.
- * Never copies or symlinks installation_id, authentication state, conversations, daemon, or settings.json.
- */
-export function prepareIsolatedHome(homePath: string, options: IsolatedHomeOptions = {}): PrepareHomeResult {
-  const accountsRoot = options.accountsRoot ?? defaultAccountsRoot();
-  const hostHome = options.hostHome ?? homedir();
+function inspectHome(homePath: string, options: IsolatedHomeOptions, repair: boolean) {
+  const issues: HomeIssue[] = [];
+  const { realRoot, relativePath, target, hostHome } = resolveIsolatedTarget(homePath, options, repair);
+  inspectDirectories(realRoot, relativePath, repair, issues);
+  const library = join(target, "Library");
+  const entry = lstatIfPresent(library);
+  if (entry?.isSymbolicLink() && repair) {
+    unlinkSharedLink(library);
+  } else if (entry) {
+    const message = entry.isSymbolicLink() ? "Unsafe symlink. Run doctor --fix." : "Inspect and move this path manually.";
+    issues.push({ path: "Library", message });
+  }
+  const linkedSources = inspectLinks(target, hostHome, repair, issues);
+  return { homePath: target, linkedSources, issues };
+}
+
+export function diagnoseIsolatedHome(homePath: string, options: IsolatedHomeOptions = {}): HomeDiagnosis {
   try {
-    const resolved = resolveIsolatedTarget(accountsRoot, homePath);
-    if (!resolved.ok) {
-      return { ok: false, error: resolved.error };
+    const { issues } = inspectHome(homePath, options, false);
+    return { ok: issues.length === 0, issues };
+  } catch (error) {
+    return { ok: false, issues: [{ path: homePath, message: redactedErrorMessage(error, 300) }] };
+  }
+}
+
+export function repairIsolatedHome(homePath: string, options: IsolatedHomeOptions = {}): PrepareHomeResult {
+  try {
+    const result = inspectHome(homePath, options, true);
+    const leak = result.issues.find(issue => issue.path === "Library");
+    if (leak) {
+      return { ok: false, error: `Library: ${leak.message}` };
     }
-    const { realRoot, target } = resolved.value;
-    const existing = lstatIfPresent(target);
-    if (existing !== null && (existing.isSymbolicLink() || !existing.isDirectory())) {
-      return { ok: false, error: "Isolated home exists but is not a real directory." };
-    }
-    const parent = dirname(target);
-    const realParent = existsSync(parent) ? realpathSync(parent) : realRoot;
-    if (realParent !== realRoot && !realParent.startsWith(`${realRoot}${sep}`)) {
-      return { ok: false, error: "Isolated home parent escapes the accounts root." };
-    }
-    mkdirSync(target, { recursive: true, mode: DIRECTORY_MODE });
-    const realTarget = realpathSync(target);
-    if (!realTarget.startsWith(`${realRoot}${sep}`)) {
-      return { ok: false, error: "Resolved isolated home escaped the accounts root." };
-    }
-    chmodSync(realTarget, DIRECTORY_MODE);
-    for (const relativeDirectory of PRIVATE_DIRECTORIES) {
-      const directory = join(target, relativeDirectory);
-      mkdirSync(directory, { recursive: true, mode: DIRECTORY_MODE });
-    }
-    return { ok: true, homePath: target, linkedSources: linkSharedCustomizations(target, hostHome) };
+    return { ok: true, homePath: result.homePath, linkedSources: result.linkedSources };
   } catch (error) {
     return { ok: false, error: redactedErrorMessage(error, 300) };
   }
+}
+
+export const prepareIsolatedHome = repairIsolatedHome;
+
+export function homeForLaunch(
+  account: { readonly mode?: "isolated" | "host"; readonly homePath: string },
+  options: IsolatedHomeOptions = {},
+): string {
+  if (account.mode !== "isolated") {
+    return account.homePath;
+  }
+  const result = repairIsolatedHome(account.homePath, options);
+  if (!result.ok) {
+    throw new Error(result.error);
+  }
+  return result.homePath;
 }
 
 /** Delete an isolated home only after proving it is a real directory strictly inside accountsRoot. */
@@ -215,21 +313,10 @@ export async function removeIsolatedHome(
   homePath: string,
   options: IsolatedHomeOptions = {},
 ): Promise<RemoveHomeResult> {
-  const accountsRoot = options.accountsRoot ?? defaultAccountsRoot();
-  const hostHome = options.hostHome ?? homedir();
   try {
-    const resolved = resolveIsolatedTarget(accountsRoot, homePath);
-    if (!resolved.ok) {
-      return { ok: false, error: resolved.error };
-    }
-    const { realRoot, target, relativePath } = resolved.value;
+    const { target, relativePath, realRoot, realHost } = resolveIsolatedTarget(homePath, options, false);
     if (relativePath.includes(sep)) {
-      return { ok: false, error: "Refusing to remove a nested account directory; only direct account slugs are removable." };
-    }
-    const lexicalHost = resolve(hostHome);
-    const realHost = existsSync(lexicalHost) ? realpathSync(lexicalHost) : lexicalHost;
-    if (resolve(homePath) === lexicalHost || target === realHost) {
-      return { ok: false, error: "Refusing to remove the host home directory." };
+      return { ok: false, error: "Only direct account slugs are removable." };
     }
     const existing = lstatIfPresent(target);
     if (existing === null) {
@@ -238,14 +325,11 @@ export async function removeIsolatedHome(
     if (existing.isSymbolicLink() || !existing.isDirectory()) {
       return { ok: false, error: "Refusing to remove a non-directory or symlink account home." };
     }
-    const realTarget = realpathSync(target);
-    if (!realTarget.startsWith(`${realRoot}${sep}`)) {
-      return { ok: false, error: "Resolved account home escaped the accounts root." };
+    const canonical = realpathSync(target);
+    if (dirname(canonical) !== realRoot || canonical === realHost) {
+      return { ok: false, error: "Refusing to remove an unsafe account home." };
     }
-    if (realTarget === realHost) {
-      return { ok: false, error: "Refusing to remove the host home directory." };
-    }
-    await rm(realTarget, { recursive: true, force: false, maxRetries: 2 });
+    await rm(canonical, { recursive: true, force: false, maxRetries: 2 });
     return { ok: true, removed: true };
   } catch (error) {
     return { ok: false, error: redactedErrorMessage(error, 300) };

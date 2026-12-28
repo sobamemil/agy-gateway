@@ -7,7 +7,9 @@ import type { Account } from "../core/types.js";
 export const DEFAULT_AGY_BINARY = "/opt/homebrew/bin/agy";
 const FALLBACK_PATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin";
 
-export type AccountProcessTarget = Pick<Account, "homePath" | "proxyUrl">;
+export type AccountProcessTarget = Pick<Account, "homePath" | "proxyUrl"> & Partial<Pick<Account, "mode">> & {
+  readonly isolated?: boolean;
+};
 
 function isExecutableFile(path: string): boolean {
   try {
@@ -73,14 +75,22 @@ function isBlockedChildEnvKey(key: string): boolean {
  * Inherited proxy, gateway credentials, and host XDG paths are stripped before per-account rules are applied.
  */
 export function buildIsolatedEnv(
-  account: Pick<Account, "homePath" | "proxyUrl">,
+  account: AccountProcessTarget,
   baseEnv: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
 ): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(baseEnv)) {
     if (value !== undefined && !isBlockedChildEnvKey(key)) {
       env[key] = value;
     }
+  }
+  const isolated = account.mode === undefined
+    ? account.isolated ?? (account.homePath !== (baseEnv.HOME ?? homedir()))
+    : account.mode === "isolated";
+  if (platform !== "darwin" && isolated) {
+    delete env.DBUS_SESSION_BUS_ADDRESS;
+    delete env.GNOME_KEYRING_CONTROL;
   }
   env.HOME = account.homePath;
   env.PATH = baseEnv.PATH ?? FALLBACK_PATH;

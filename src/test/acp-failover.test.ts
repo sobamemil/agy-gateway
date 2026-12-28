@@ -109,7 +109,10 @@ async function openSession(t: TestContext, scenario: string) {
   const flag = flags.get(scenario);
   const args = flag ? [flag] : [];
   const child = spawn(process.execPath, [cli, ...args], {
-    env: { ...process.env, AGY_BIN: binary, AGY_GATEWAY_URL: harness.baseUrl, TRACE_PATH: tracePath, SCENARIO: scenario },
+    env: {
+      ...process.env, HOME: harness.hostHome, AGY_GATEWAY_HOME: harness.gatewayHome,
+      AGY_BIN: binary, AGY_GATEWAY_URL: harness.baseUrl, TRACE_PATH: tracePath, SCENARIO: scenario,
+    },
   });
   t.after(() => { child.kill("SIGTERM"); });
   const closed = once(child, "close");

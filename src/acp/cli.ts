@@ -1,10 +1,8 @@
 #!/usr/bin/env node
 import { realpathSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { APP_VERSION, type RoutingBucket } from "../core/types.js";
-import { resolveAuthToken, resolveGatewayBaseUrl, validateGatewayUrl } from "./daemon-client.js";
+import { resolveDbPath, resolveAuthToken, resolveGatewayBaseUrl, validateGatewayUrl } from "./daemon-client.js";
 import { runSessionProxy, type ProxyOptions } from "./session-proxy.js";
 
 const BUCKETS: ReadonlySet<string> = new Set(["auto", "gemini", "3p"]);
@@ -69,17 +67,7 @@ export function parseAcpOptionArguments(
   return { ok: true, value: { bucket, extraArgs, help, legacyModels, failover: failover && !legacyModels, version } };
 }
 
-export function resolveDbPath(env: NodeJS.ProcessEnv = process.env, hostHome: string = homedir()): string {
-  const explicit = env.AGY_GATEWAY_DB_PATH?.trim();
-  if (explicit !== undefined && explicit.length > 0) {
-    return explicit;
-  }
-  const gatewayHome = env.AGY_GATEWAY_HOME?.trim();
-  if (gatewayHome !== undefined && gatewayHome.length > 0) {
-    return join(gatewayHome, "state.db");
-  }
-  return join(hostHome, ".agy-gateway", "state.db");
-}
+export { resolveDbPath } from "./daemon-client.js";
 
 function printUsage(): void {
   process.stdout.write(

@@ -60,6 +60,8 @@ function cliEnvironment(harness: TestHarness, gatewayUrl: string): NodeJS.Proces
     ...process.env,
     ...harness.fake.env,
     AGY_BIN: harness.fake.scriptPath,
+    HOME: harness.hostHome,
+    AGY_GATEWAY_HOME: harness.gatewayHome,
     AGY_GATEWAY_URL: gatewayUrl,
     AGY_GATEWAY_DB_PATH: join(harness.gatewayHome, "state.db"),
   };
@@ -93,11 +95,11 @@ test("ACP CLI: module import guard, --version, --help, and invalid --bucket exit
   assert.match(resolveDbPath({ AGY_GATEWAY_DB_PATH: "/tmp/custom.db" }), /custom\.db$/);
   const version = await runAcpCli(["--version"], baseEnv, "");
   assert.equal(version.code, 0);
-  assert.equal(version.stdout, "agy-gateway-acp 0.5.1\n");
+  assert.equal(version.stdout, "agy-gateway-acp 0.6.0\n");
   assert.equal(version.stderr, "");
   const shortVersion = await runAcpCli(["-v"], baseEnv, "");
   assert.equal(shortVersion.code, 0);
-  assert.equal(shortVersion.stdout, "agy-gateway-acp 0.5.1\n");
+  assert.equal(shortVersion.stdout, "agy-gateway-acp 0.6.0\n");
   const help = await runAcpCli(["--help"], baseEnv, "");
   assert.equal(help.code, 0);
   assert.match(help.stdout, /Usage: agy-gateway-acp/);

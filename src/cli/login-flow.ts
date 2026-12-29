@@ -172,7 +172,7 @@ class InteractiveLoginSession {
     this.params = params;
     this.sessionId = randomUUID();
     this.expiresAt = new Date(Date.now() + params.totalTimeoutMs).toISOString();
-    const env = buildIsolatedEnv({ homePath: params.homePath, proxyUrl: params.proxyUrl }, params.baseEnv);
+    const env = buildIsolatedEnv({ homePath: params.homePath, proxyUrl: params.proxyUrl, mode: "isolated" }, params.baseEnv);
     this.child = spawn(params.binary, ["login", "--no-browser"], {
       env,
       stdio: ["pipe", "pipe", "pipe"],
@@ -409,7 +409,11 @@ class InteractiveLoginSession {
     if (exit.error !== null || exit.code !== 0) {
       return this.failSubmission("login_failed", this.exitSummary(exit));
     }
-    const target: AccountProcessTarget = { homePath: this.params.homePath, proxyUrl: this.params.proxyUrl };
+    const target: AccountProcessTarget = {
+      homePath: this.params.homePath,
+      proxyUrl: this.params.proxyUrl,
+      mode: "isolated",
+    };
     const status = await this.params.deps.runner.checkLoginStatus(target);
     if (this.outcomeSettled || this.phase !== "submitting") {
       return this.completion.promise;

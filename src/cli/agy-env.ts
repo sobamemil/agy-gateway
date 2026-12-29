@@ -88,9 +88,12 @@ export function buildIsolatedEnv(
   const isolated = account.mode === undefined
     ? account.isolated ?? (account.homePath !== (baseEnv.HOME ?? homedir()))
     : account.mode === "isolated";
-  if (platform !== "darwin" && isolated) {
-    delete env.DBUS_SESSION_BUS_ADDRESS;
-    delete env.GNOME_KEYRING_CONTROL;
+  if (isolated) {
+    env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE = "1";
+    if (platform !== "darwin") {
+      delete env.DBUS_SESSION_BUS_ADDRESS;
+      delete env.GNOME_KEYRING_CONTROL;
+    }
   }
   env.HOME = account.homePath;
   env.PATH = baseEnv.PATH ?? FALLBACK_PATH;

@@ -137,7 +137,7 @@ agy-gateway doctor --fix
 
 **Shared development settings.** Isolated launches repair links to existing host paths for `.gemini/config/{rules,skills}`, `.gemini/antigravity-cli/{skills,hooks,knowledge}`, `.gitconfig`, `.gitignore_global`, `.config/git`, and `.ssh`. These links grant access to host SSH credentials and hooks. Writes through them affect the host. Use trusted projects and tooling. Login state, settings, conversations and installation IDs stay separate.
 
-On Linux, isolated children drop `DBUS_SESSION_BUS_ADDRESS` and `GNOME_KEYRING_CONTROL`. On macOS, isolated launches require an absent `Library`. Host accounts bypass home repair.
+Isolated children set `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` so `agy` stores OAuth tokens strictly inside each isolated home without touching OS keyrings (avoiding macOS default keychain reset prompts when `$HOME/Library` is absent). On Linux, isolated children also drop `DBUS_SESSION_BUS_ADDRESS` and `GNOME_KEYRING_CONTROL`. On macOS, isolated launches require an absent `Library`. Existing isolated homes with a legacy `antigravity-oauth-token-unified` fallback token are migrated automatically on launch or `doctor --fix`. Host accounts bypass home repair and keep their OS keyring settings.
 
 ## Client Setup
 
@@ -341,7 +341,7 @@ Any catalog model ID may append a reasoning effort suffix (`none`, `low`, `mediu
 - **Loopback default:** Binds to `127.0.0.1:2466`. Without `AGY_GATEWAY_ALLOW_NON_LOOPBACK=1`, requests carrying non-loopback `Host` or `Origin` headers are rejected.
 - **Bearer auth enforcement:** Non-loopback binds require both `AGY_GATEWAY_ALLOW_NON_LOOPBACK=1` and a non-empty `AGY_GATEWAY_AUTH_TOKEN`. When enabled, `/api/*` and `/v1/*` verify `Authorization: Bearer <token>` in constant time.
 - **Strict request validation:** State-mutating `/api` and `/v1` requests with a body require a JSON `Content-Type`.
-- **Isolated child environments:** Child `agy` processes receive `HOME`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME`, and `XDG_DATA_HOME` scoped to the account directory. Inherited proxy variables, `AGY_GATEWAY_*` keys, `AGY_AUTH_TOKEN`, and `Authorization` are stripped before per-account proxy settings are applied.
+- **Isolated child environments:** Child `agy` processes receive `HOME`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME`, and `XDG_DATA_HOME` scoped to the account directory, plus `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` for isolated accounts so OS keychains are never touched. Inherited proxy variables, `AGY_GATEWAY_*` keys, `AGY_AUTH_TOKEN`, and `Authorization` are stripped before per-account proxy settings are applied.
 - **Secret redaction:** OAuth codes, bearer tokens, labelled secrets, URL query credentials, and proxy userinfo are redacted before truncation in logs, error details, and API responses.
 - **Local storage permissions:** Gateway state resides under `$HOME/.agy-gateway` with directory mode `0700`. Optional per-account proxy URLs stay in local SQLite, and redacted proxy strings are refused at launch.
 

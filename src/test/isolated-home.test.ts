@@ -126,8 +126,13 @@ test("rejects symlink destinations, outside, host and nested escapes before writ
   assert.ok(!homes.diagnoseIsolatedHome(home, options).ok);
 });
 
-test("Linux isolates keyrings, explicit host and Darwin preserve them", () => {
-  const base = { HOME: "/host", DBUS_SESSION_BUS_ADDRESS: "bus", GNOME_KEYRING_CONTROL: "keyring" };
+test("isolated accounts force file token storage and Linux drops keyring env vars while host preserves them", () => {
+  const base = {
+    HOME: "/host",
+    DBUS_SESSION_BUS_ADDRESS: "bus",
+    GNOME_KEYRING_CONTROL: "keyring",
+    AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "0",
+  };
   const target = { homePath: "/account", proxyUrl: null };
   for (const key of ["DBUS_SESSION_BUS_ADDRESS", "GNOME_KEYRING_CONTROL"] as const) {
     assert.equal(buildIsolatedEnv(target, base, "linux")[key], undefined);
@@ -136,4 +141,52 @@ test("Linux isolates keyrings, explicit host and Darwin preserve them", () => {
     assert.equal(buildIsolatedEnv({ ...target, homePath: base.HOME }, base, "linux")[key], base[key]);
     assert.equal(buildIsolatedEnv({ ...target, mode: "isolated" }, base, "darwin")[key], base[key]);
   }
+  for (const platform of ["darwin", "linux", "win32"] as const) {
+    assert.equal(buildIsolatedEnv(target, base, platform).AGY_CLI_FORCE_FILE_TOKEN_STORAGE, "1");
+    assert.equal(buildIsolatedEnv({ ...target, mode: "isolated" }, base, platform).AGY_CLI_FORCE_FILE_TOKEN_STORAGE, "1");
+    assert.equal(buildIsolatedEnv({ ...target, mode: "host" }, base, platform).AGY_CLI_FORCE_FILE_TOKEN_STORAGE, "0");
+    assert.equal(buildIsolatedEnv({ ...target, homePath: base.HOME }, base, platform).AGY_CLI_FORCE_FILE_TOKEN_STORAGE, "0");
+    assert.equal(buildIsolatedEnv({ ...target, mode: "host" }, { HOME: "/host" }, platform).AGY_CLI_FORCE_FILE_TOKEN_STORAGE, undefined);
+  }
+});
+
+test("doctor diagnoses and repair migrates legacy unified fallback tokens safely", t => {
+  const { home, options } = fixture(t);
+  assert.ok(homes.prepareIsolatedHome(home, options).ok);
+  const cliDir = join(home, ".gemini", "antigravity-cli");
+  const legacyPath = join(cliDir, "antigravity-oauth-token-unified");
+  const targetPath = join(cliDir, "antigravity-oauth-token");
+
+  // Symlink or empty legacy files are ignored and never copied.
+  writeFileSync(join(options.hostHome, "host-secret"), "do-not-copy");
+  symlinkSync(join(options.hostHome, "host-secret"), legacyPath);
+  assert.ok(homes.diagnoseIsolatedHome(home, options).ok);
+  assert.ok(homes.repairIsolatedHome(home, options).ok);
+  assert.equal(lstatSync(targetPath, { throwIfNoEntry: false }), undefined);
+  unlinkSync(legacyPath);
+
+  writeFileSync(legacyPath, "");
+  assert.ok(homes.diagnoseIsolatedHome(home, options).ok);
+  assert.ok(homes.repairIsolatedHome(home, options).ok);
+  assert.equal(lstatSync(targetPath, { throwIfNoEntry: false }), undefined);
+
+  // Regular non-empty legacy token is reported by doctor and copied to 0600 file on repair.
+  writeFileSync(legacyPath, '{"token":{"access_token":"legacy-sample"}}', { mode: 0o644 });
+  const before = homes.diagnoseIsolatedHome(home, options);
+  assert.ok(!before.ok);
+  assert.ok(before.issues.some((issue) => issue.path === ".gemini/antigravity-cli/antigravity-oauth-token"));
+  assert.equal(lstatSync(targetPath, { throwIfNoEntry: false }), undefined);
+
+  assert.ok(homes.repairIsolatedHome(home, options).ok);
+  assert.ok(homes.diagnoseIsolatedHome(home, options).ok);
+  assert.equal(readFileSync(targetPath, "utf8"), '{"token":{"access_token":"legacy-sample"}}');
+  assert.equal(readFileSync(legacyPath, "utf8"), '{"token":{"access_token":"legacy-sample"}}');
+  if (process.platform !== "win32") {
+    assert.equal(lstatSync(targetPath).mode & 0o777, 0o600);
+  }
+
+  // Existing target token is never overwritten by the legacy file.
+  writeFileSync(targetPath, '{"token":{"access_token":"refreshed-sample"}}', { mode: 0o600 });
+  assert.ok(homes.repairIsolatedHome(home, options).ok);
+  assert.equal(readFileSync(targetPath, "utf8"), '{"token":{"access_token":"refreshed-sample"}}');
 });

@@ -1,7 +1,10 @@
 import { randomBytes } from "node:crypto";
 import {
   chmodSync,
+  constants,
+  copyFileSync,
   existsSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   readlinkSync,
@@ -31,7 +34,10 @@ const SHARED_LINK_MAP = [
   { path: ".ssh", kind: "dir" },
 ] as const;
 const PRIVATE_DIRECTORIES = [".gemini", ".gemini/config", ".gemini/antigravity-cli", ".config"];
+const FILE_TOKEN_RELATIVE_PATH = ".gemini/antigravity-cli/antigravity-oauth-token";
+const UNIFIED_FALLBACK_TOKEN_RELATIVE_PATH = ".gemini/antigravity-cli/antigravity-oauth-token-unified";
 const DIRECTORY_MODE = 0o700;
+const TOKEN_FILE_MODE = 0o600;
 const MAX_SLUG_CHARACTERS = 32;
 const RANDOM_SUFFIX_BYTES = 3;
 
@@ -254,6 +260,53 @@ function inspectLinks(home: string, host: string, repair: boolean, issues: HomeI
   return linked;
 }
 
+function migrateLegacyFallbackToken(source: string, destination: string): void {
+  const temp = join(
+    dirname(destination),
+    `.antigravity-oauth-token.tmp-${process.pid}-${randomBytes(4).toString("hex")}`,
+  );
+  try {
+    copyFileSync(source, temp, constants.COPYFILE_EXCL);
+    if (process.platform !== "win32") {
+      chmodSync(temp, TOKEN_FILE_MODE);
+    }
+    try {
+      linkSync(temp, destination);
+    } catch (error) {
+      // A concurrent launch may have migrated the same token file first.
+      if (lstatIfPresent(destination) === null) {
+        throw error;
+      }
+    }
+  } finally {
+    try {
+      unlinkSync(temp);
+    } catch {
+      // Temp file may not exist if copyFileSync threw before creation.
+    }
+  }
+}
+
+function inspectTokenStorage(home: string, repair: boolean, issues: HomeIssue[]): void {
+  const destination = join(home, ...FILE_TOKEN_RELATIVE_PATH.split("/"));
+  if (lstatIfPresent(destination) !== null) {
+    return;
+  }
+  const source = join(home, ...UNIFIED_FALLBACK_TOKEN_RELATIVE_PATH.split("/"));
+  const legacy = lstatIfPresent(source);
+  if (legacy === null || !legacy.isFile() || legacy.size === 0) {
+    return;
+  }
+  if (!repair) {
+    issues.push({
+      path: FILE_TOKEN_RELATIVE_PATH,
+      message: "Legacy unified fallback token needs migration for file token storage. Run doctor --fix.",
+    });
+    return;
+  }
+  migrateLegacyFallbackToken(source, destination);
+}
+
 function inspectHome(homePath: string, options: IsolatedHomeOptions, repair: boolean) {
   const issues: HomeIssue[] = [];
   const { realRoot, relativePath, target, hostHome } = resolveIsolatedTarget(homePath, options, repair);
@@ -267,6 +320,7 @@ function inspectHome(homePath: string, options: IsolatedHomeOptions, repair: boo
     issues.push({ path: "Library", message });
   }
   const linkedSources = inspectLinks(target, hostHome, repair, issues);
+  inspectTokenStorage(target, repair, issues);
   return { homePath: target, linkedSources, issues };
 }
 

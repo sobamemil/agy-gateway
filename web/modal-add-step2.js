@@ -430,6 +430,12 @@ export async function submitCode(ctl) {
     ctl.revertToDuplicateAlias();
     return;
   }
+  if (codeName === "duplicate_account") {
+    state.step = 3;
+    state.result = { kind: "error", errorType: "duplicate", alias, proxyUrl: state.session.proxyUrl };
+    ctl.render();
+    return;
+  }
   if (codeName === "login_failed" || codeName === "not_signed_in") {
     const outcome = classifyLoginFailure(codeName, result.data.error);
     if (outcome === "inline") {
@@ -494,6 +500,12 @@ export async function submitPlan(ctl) {
   }
   if (codeName === "alias_taken") {
     ctl.revertToDuplicateAlias();
+    return;
+  }
+  if (codeName === "duplicate_account") {
+    state.step = 3;
+    state.result = { kind: "error", errorType: "duplicate", alias, proxyUrl: state.session.proxyUrl };
+    ctl.render();
     return;
   }
   if (codeName === "login_failed" || codeName === "not_signed_in") {

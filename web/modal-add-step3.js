@@ -8,6 +8,7 @@ import { t } from "./i18n.js";
 const ERROR_KEYS = {
   expired: { titleKey: "add.errExpiredTitle", msgKey: "add.errExpiredMsg", hintKey: "add.errExpiredHint", tone: "warn" },
   denied: { titleKey: "add.errDeniedTitle", msgKey: "add.errDeniedMsg", hintKey: "add.errDeniedHint", tone: "warn" },
+  duplicate: { titleKey: "add.errDuplicateTitle", msgKey: "add.errDuplicateMsg", hintKey: "add.errDuplicateHint", tone: "warn" },
   blocked: { titleKey: "add.errBlockedTitle", msgKey: "add.errBlockedMsg", hintKey: "add.errBlockedHint", tone: "danger" },
   unknown: { titleKey: "add.errUnknownTitle", msgKey: "add.errUnknownMsg", hintKey: "add.errUnknownHint", tone: "danger" },
 };

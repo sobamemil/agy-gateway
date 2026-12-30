@@ -119,6 +119,7 @@ export function rowToAccount(row: SqlRow): Account {
     id: requiredText(row.id, ""),
     alias: requiredText(row.alias, ""),
     email: textOrNull(row.email),
+    planLabel: textOrNull(row.plan_label),
     mode,
     homePath: requiredText(row.home_path, ""),
     proxyUrl: textOrNull(row.proxy_url),

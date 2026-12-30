@@ -89,7 +89,8 @@ function loginFailureStatus(code: string): number {
     case "login_failed": {
       return 400;
     }
-    case "alias_taken": {
+    case "alias_taken":
+    case "duplicate_account": {
       return 409;
     }
     case "cancelled":

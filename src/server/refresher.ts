@@ -125,6 +125,7 @@ export class AccountRefresher {
       const updated = this.store.saveUsageRefresh(
         account.id,
         {
+          email: login.email ?? undefined,
           status: statusAfterSuccess(account.status),
           statusReason: null,
           quota: usage.snapshot,
@@ -139,6 +140,7 @@ export class AccountRefresher {
     const updated = this.store.saveUsageRefresh(
       account.id,
       {
+        email: login.email ?? undefined,
         status: statusAfterUsageFailure(account.status, usage.kind),
         statusReason: summary,
         lastRefreshAt: nowIso,

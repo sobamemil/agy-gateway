@@ -145,6 +145,8 @@ export interface FakeLoginBehavior {
 export interface FakeHomeBehavior {
   readonly autoAuth?: boolean;
   readonly loggedIn?: boolean;
+  readonly email?: string;
+  readonly authLabel?: string;
   readonly usageExitCode?: number;
   readonly usageStderr?: string;
   readonly login?: FakeLoginBehavior;
@@ -191,7 +193,11 @@ const FAKE_AGY_SOURCE = [
   "  const marker = path.join(home, '.fake-auth');",
   "  const loggedIn = mode.loggedIn !== undefined ? mode.loggedIn === true : (mode.autoAuth === true || fs.existsSync(marker));",
   "  if (args[0] === 'login' && args[1] === '--status') {",
-  "    if (loggedIn) { process.stdout.write('Signed in as fake\\n'); process.exit(0); }",
+  "    if (loggedIn) {",
+  "      var who = mode.email ? (mode.email + (mode.authLabel ? ' (' + mode.authLabel + ')' : ' (Google OAuth)') + '.') : 'fake';",
+  "      process.stdout.write('Signed in as ' + who + '\\n');",
+  "      process.exit(0);",
+  "    }",
   "    process.stderr.write('Not logged in\\n'); process.exit(1);",
   "  }",
   "  if (args[0] === 'usage' && args[1] === '--json') {",

@@ -55,6 +55,7 @@ export type LoginFailureCode =
   | "login_failed"
   | "not_signed_in"
   | "alias_taken"
+  | "duplicate_account"
   | "cancelled"
   | "expired"
   | "storage_error";
@@ -247,6 +248,7 @@ class InteractiveLoginSession {
   private stdinError: string | null = null;
   private loginUrl: string | null = null;
   private planPrompt: LoginPlanPrompt | null = null;
+  private selectedPlanLabel: string | null = null;
   private exitInfo: ChildExit | null = null;
   private phase: LoginPhase = "starting";
   private outcomeSettled = false;
@@ -464,7 +466,44 @@ class InteractiveLoginSession {
     return this.completion.promise;
   }
 
-  private async persistAccount(usage: UsageFetchResult): Promise<LoginSubmitResult> {
+  private async findDuplicateForLogin(email: string | null, planLabel: string | null): Promise<Account | null> {
+    if (email === null || email.trim().length === 0) {
+      return null;
+    }
+    const { store, runner } = this.params.deps;
+    const direct = store.findDuplicateAccount(email, planLabel);
+    if (direct !== null) {
+      return direct;
+    }
+    // Backfill legacy rows created before email tracking so duplicates are caught even before the first poll.
+    const normalizedPlan = (planLabel ?? "").trim().toLowerCase();
+    const candidates = store
+      .listAccounts()
+      .filter((existing) => existing.email === null && (existing.planLabel ?? "").trim().toLowerCase() === normalizedPlan);
+    for (const existing of candidates) {
+      if (this.outcomeSettled) {
+        return null;
+      }
+      try {
+        const probe = await runner.checkLoginStatus(existing);
+        if (probe.loggedIn && probe.email) {
+          store.updateAccount(existing.id, { email: probe.email, touchUpdatedAt: false });
+          if (probe.email.trim().toLowerCase() === email.trim().toLowerCase()) {
+            return existing;
+          }
+        }
+      } catch {
+        // Ignore transient probe failures on unrelated accounts.
+      }
+    }
+    return store.findDuplicateAccount(email, planLabel);
+  }
+
+  private async persistAccount(
+    usage: UsageFetchResult,
+    email: string | null,
+    planLabel: string | null,
+  ): Promise<LoginSubmitResult> {
     if (this.outcomeSettled || this.commitClaimed || (this.phase !== "submitting" && this.phase !== "submitting_plan")) {
       return this.completion.promise;
     }
@@ -472,12 +511,25 @@ class InteractiveLoginSession {
     if (deps.store.findAccountByAlias(alias) !== null) {
       return this.failSubmission("alias_taken", `Account alias "${alias}" already exists.`);
     }
+    const duplicate = await this.findDuplicateForLogin(email, planLabel);
+    if (this.outcomeSettled || this.commitClaimed || (this.phase !== "submitting" && this.phase !== "submitting_plan")) {
+      return this.completion.promise;
+    }
+    if (duplicate !== null) {
+      const planSuffix = planLabel ? ` (${planLabel})` : "";
+      return this.failSubmission(
+        "duplicate_account",
+        `This Google account${planSuffix} is already added as "${duplicate.alias}".`,
+      );
+    }
     this.commitClaimed = true;
     const nowIso = new Date().toISOString();
     try {
       const created = deps.store.addAccount({
         id: randomUUID(),
         alias,
+        email,
+        planLabel,
         mode: "isolated",
         homePath,
         proxyUrl,
@@ -522,7 +574,7 @@ class InteractiveLoginSession {
     if (this.outcomeSettled || this.phase !== activePhase) {
       return this.completion.promise;
     }
-    return this.persistAccount(usage);
+    return this.persistAccount(usage, status.email ?? null, this.selectedPlanLabel);
   }
 
   private async performSubmit(code: string): Promise<LoginSubmitResult> {
@@ -597,13 +649,17 @@ class InteractiveLoginSession {
     }
     const maxIndex = this.planPrompt.options.reduce((max, option) => Math.max(max, option.index), 0);
     const validation = validatePlanSelection(rawPlanIndex, maxIndex);
-    if (!validation.ok || !this.planPrompt.options.some((option) => option.index === validation.value)) {
+    const chosen = validation.ok
+      ? this.planPrompt.options.find((option) => option.index === validation.value) ?? null
+      : null;
+    if (!validation.ok || chosen === null) {
       return Promise.resolve({
         ok: false,
         code: "invalid_plan",
         error: validation.ok ? `Plan option ${validation.value} is not available.` : validation.error,
       });
     }
+    this.selectedPlanLabel = chosen.label;
     this.planSubmitPromise = this.performSelectPlan(validation.value);
     return this.planSubmitPromise;
   }

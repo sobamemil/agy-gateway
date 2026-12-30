@@ -11,7 +11,7 @@ Auto Quota Routing • Multi-Turn Sticky Cache • OpenAI `/v1` & ACP • Dual-T
 ![Node >=24.0.0](https://img.shields.io/badge/Node-%3E%3D24.0.0-339933?style=flat-square&logo=node.js&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6?style=flat-square&logo=typescript&logoColor=white)
 ![Zero Runtime Deps](https://img.shields.io/badge/runtime%20deps-0-111827?style=flat-square)
-![Version 0.7.0](https://img.shields.io/badge/version-0.7.0-2563EB?style=flat-square)
+![Version 0.7.1](https://img.shields.io/badge/version-0.7.1-2563EB?style=flat-square)
 ![MIT License](https://img.shields.io/badge/license-MIT-6B7280?style=flat-square)
 
 </div>
@@ -139,7 +139,7 @@ agy-gateway doctor --fix
 
 Isolated children set `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` so `agy` stores OAuth tokens strictly inside each isolated home without touching OS keyrings (avoiding macOS default keychain reset prompts when `$HOME/Library` is absent). On Linux, isolated children also drop `DBUS_SESSION_BUS_ADDRESS` and `GNOME_KEYRING_CONTROL`. On macOS, isolated launches require an absent `Library`. Existing isolated homes with a legacy `antigravity-oauth-token-unified` fallback token are migrated automatically on launch or `doctor --fix`. Host accounts bypass home repair and keep their OS keyring settings.
 
-**Multi-plan & Business accounts.** If one Google account has multiple plans (such as Personal and Business Team plans with separate quotas), add the account once per plan under distinct aliases. After pasting the OAuth code, the console displays the CLI's plan picker (`Select a plan:`) so you can bind each alias to a different plan. Gemini-only plans (such as Business Team without 3P quota buckets or weekly-only Starter tiers) keep full Gemini quota tracking and routing while marking unsupported 3P windows as disabled.
+**Multi-plan & Business accounts.** If one Google account has multiple plans (such as Personal and Business Team plans with separate quotas), add the account once per plan under distinct aliases. After pasting the OAuth code, the console displays the CLI's plan picker (`Select a plan:`) so you can bind each alias to a different plan. Duplicate registrations of the same Google email and plan are rejected (`409 duplicate_account`) and cleaned up automatically. Gemini-only plans (such as Business Team without 3P quota buckets or weekly-only Starter tiers) keep full Gemini quota tracking and routing while marking unsupported 3P windows as disabled.
 
 ## Client Setup
 
@@ -317,7 +317,7 @@ Any catalog model ID may append a reasoning effort suffix (`none`, `low`, `mediu
 
 | Method and Path | Description |
 | --- | --- |
-| `GET /health` | Service status, name, version (`0.7.0`), and uptime |
+| `GET /health` | Service status, name, version (`0.7.1`), and uptime |
 | `GET /v1/models` | OpenAI-compatible model catalog with `agy_bucket` |
 | `POST /v1/chat/completions` | Chat completion endpoint (streaming SSE or JSON, optional `reasoning_effort`) |
 | `GET /api/overview` | Auth state, model count, account summary, active requests, and daily totals |

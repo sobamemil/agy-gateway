@@ -33,6 +33,7 @@ function makeAccount(id: string, priority: number, quota: QuotaSnapshot | null, 
     id,
     alias: id,
     email: null,
+    planLabel: null,
     mode: "isolated",
     homePath: `/tmp/agy-gateway-auto-test/${id}`,
     proxyUrl: null,
@@ -66,8 +67,8 @@ function makeInput(accounts: readonly Account[], overrides: Partial<RouterInput>
   };
 }
 
-test("v0.7.0 defaults to auto routing and preserves backward compatibility for manual policies", () => {
-  assert.equal(APP_VERSION, "0.7.0");
+test("v0.7.1 defaults to auto routing and preserves backward compatibility for manual policies", () => {
+  assert.equal(APP_VERSION, "0.7.1");
   assert.equal(DEFAULT_SETTINGS.strategy, "auto");
   const autoPatch = validateSettingsPatch(DEFAULT_SETTINGS, { strategy: "auto" });
   assert.equal(autoPatch.ok, true);

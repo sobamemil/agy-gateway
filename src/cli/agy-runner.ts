@@ -401,6 +401,23 @@ class PrintStreamExecution {
   }
 }
 
+const LOGIN_STATUS_ANSI_PATTERN = /\u001b\[[0-?]*[ -/]*[@-~]/g;
+const LOGIN_STATUS_IDENTITY_PATTERN = /Signed in as\s+([^\s()]+@[^\s()]+)(?:\s*\(([^)]+)\))?/i;
+
+export function parseLoginStatusIdentity(stdout: string): { readonly email: string | null; readonly authLabel: string | null } {
+  const clean = stdout.replace(LOGIN_STATUS_ANSI_PATTERN, "").trim();
+  const match = LOGIN_STATUS_IDENTITY_PATTERN.exec(clean);
+  if (match === null) {
+    return { email: null, authLabel: null };
+  }
+  const email = (match[1] ?? "").trim().replace(/\.+$/, "").toLowerCase();
+  const authLabel = (match[2] ?? "").trim();
+  return {
+    email: email.length > 0 ? email : null,
+    authLabel: authLabel.length > 0 ? authLabel : null,
+  };
+}
+
 export class AgyRunner {
   readonly binary: string;
   readonly hostHome: string;
@@ -450,7 +467,14 @@ export class AgyRunner {
       return { loggedIn: false, exitCode: result.exitCode, kind: "transient", summary: "agy login --status timed out." };
     }
     if (result.exitCode === 0) {
-      return { loggedIn: true, exitCode: 0, summary: "Signed in." };
+      const identity = parseLoginStatusIdentity(`${result.stdout}\n${result.stderr}`);
+      return {
+        loggedIn: true,
+        exitCode: 0,
+        email: identity.email,
+        authLabel: identity.authLabel,
+        summary: "Signed in.",
+      };
     }
     const combined = `${result.stderr}\n${result.stdout}`.trim();
     const classified = classifyAgyError(combined, result.exitCode);

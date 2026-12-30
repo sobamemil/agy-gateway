@@ -1,5 +1,5 @@
 export const APP_NAME = "agy-gateway";
-export const APP_VERSION = "0.7.0";
+export const APP_VERSION = "0.7.1";
 export const DEFAULT_PORT = 2466;
 export const LOOPBACK_HOST = "127.0.0.1";
 export const DEFAULT_RESERVE_PCT = 10;
@@ -42,6 +42,7 @@ export interface Account {
   readonly id: string;
   readonly alias: string;
   readonly email: string | null;
+  readonly planLabel: string | null;
   readonly mode: AccountMode;
   readonly homePath: string;
   readonly proxyUrl: string | null;
@@ -62,6 +63,8 @@ export interface Account {
 export interface CreateAccountInput {
   readonly id: string;
   readonly alias: string;
+  readonly email?: string | null;
+  readonly planLabel?: string | null;
   readonly mode: AccountMode;
   readonly homePath: string;
   readonly proxyUrl: string | null;
@@ -73,6 +76,8 @@ export interface CreateAccountInput {
 
 export interface AccountUpdate {
   readonly alias?: string;
+  readonly email?: string | null;
+  readonly planLabel?: string | null;
   readonly proxyUrl?: string | null;
   readonly status?: AccountStatus;
   readonly statusReason?: string | null;
@@ -231,6 +236,8 @@ export interface LoginStatusResult {
   readonly loggedIn: boolean;
   readonly exitCode: number | null;
   readonly kind?: AgyErrorKind;
+  readonly email?: string | null;
+  readonly authLabel?: string | null;
   readonly summary: string;
 }
 

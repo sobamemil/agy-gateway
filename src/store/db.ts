@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS accounts (
   id TEXT PRIMARY KEY,
   alias TEXT NOT NULL UNIQUE,
   email TEXT,
+  plan_label TEXT,
   mode TEXT NOT NULL CHECK (mode IN ('host', 'isolated')),
   home_path TEXT NOT NULL,
   proxy_url TEXT,
@@ -79,6 +80,7 @@ export interface GatewayStoreOptions {
 }
 
 export interface UsageRefreshPatch {
+  readonly email?: string | null;
   readonly status?: AccountStatus;
   readonly statusReason: string | null;
   readonly quota?: QuotaSnapshot | null;
@@ -106,6 +108,7 @@ export interface LogTotals {
 
 const ACCOUNT_COLUMN_MIGRATIONS: readonly { readonly name: string; readonly ddl: string }[] = [
   { name: "cooldown_started_at", ddl: "ALTER TABLE accounts ADD COLUMN cooldown_started_at TEXT" },
+  { name: "plan_label", ddl: "ALTER TABLE accounts ADD COLUMN plan_label TEXT" },
 ];
 
 const LOG_COLUMN_MIGRATIONS: readonly { readonly name: string; readonly ddl: string }[] = [
@@ -146,6 +149,12 @@ function accountUpdateColumns(patch: AccountUpdate, nowIso: string): Array<{ col
   const columns: Array<{ column: string; value: SQLInputValue }> = [];
   if (patch.alias !== undefined) {
     columns.push({ column: "alias", value: patch.alias });
+  }
+  if (patch.email !== undefined) {
+    columns.push({ column: "email", value: patch.email });
+  }
+  if (patch.planLabel !== undefined) {
+    columns.push({ column: "plan_label", value: patch.planLabel });
   }
   if (patch.proxyUrl !== undefined) {
     columns.push({ column: "proxy_url", value: patch.proxyUrl });
@@ -251,6 +260,18 @@ export class GatewayStore {
     return row === undefined ? null : rowToAccount(row);
   }
 
+  findDuplicateAccount(email: string, planLabel: string | null): Account | null {
+    const normalizedEmail = email.trim().toLowerCase();
+    if (normalizedEmail.length === 0) {
+      return null;
+    }
+    const normalizedPlan = (planLabel ?? "").trim().toLowerCase();
+    const row = this.db
+      .prepare("SELECT * FROM accounts WHERE LOWER(email) = ? AND LOWER(COALESCE(plan_label, '')) = ? LIMIT 1")
+      .get(normalizedEmail, normalizedPlan) as SqlRow | undefined;
+    return row === undefined ? null : rowToAccount(row);
+  }
+
   findHostAccount(): Account | null {
     const row = this.db.prepare("SELECT * FROM accounts WHERE mode = 'host' ORDER BY priority ASC LIMIT 1").get() as
       | SqlRow
@@ -261,16 +282,20 @@ export class GatewayStore {
   addAccount(input: CreateAccountInput): Account {
     const maxRow = this.db.prepare("SELECT COALESCE(MAX(priority), 0) AS max_priority FROM accounts").get() as SqlRow;
     const maxPriority = typeof maxRow.max_priority === "number" ? maxRow.max_priority : 0;
+    const normalizedEmail = input.email ? input.email.trim().toLowerCase() : null;
+    const normalizedPlan = input.planLabel ? input.planLabel.trim() : null;
     this.db
       .prepare(
         `INSERT INTO accounts (
-          id, alias, email, mode, home_path, proxy_url, priority, status, status_reason,
+          id, alias, email, plan_label, mode, home_path, proxy_url, priority, status, status_reason,
           cooldown_until, quota_json, created_at, updated_at, last_used_at, last_refresh_at, last_error, request_count
-        ) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, NULL, NULL, NULL, 0)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, NULL, NULL, NULL, 0)`,
       )
       .run(
         input.id,
         input.alias,
+        normalizedEmail,
+        normalizedPlan,
         input.mode,
         input.homePath,
         input.proxyUrl,
@@ -315,6 +340,8 @@ export class GatewayStore {
    * their status/status_reason/last_error while still receiving quota and last_refresh_at.
    */
   saveUsageRefresh(id: string, patch: UsageRefreshPatch, nowIso: string = new Date().toISOString()): Account | null {
+    const hasEmail = typeof patch.email === "string" && patch.email.trim().length > 0 ? 1 : 0;
+    const normalizedEmail = hasEmail === 1 ? (patch.email as string).trim().toLowerCase() : null;
     const hasQuota = patch.quota !== undefined ? 1 : 0;
     const quotaJson = patch.quota === undefined || patch.quota === null ? null : JSON.stringify(patch.quota);
     const nextStatus = patch.status ?? null;
@@ -324,6 +351,7 @@ export class GatewayStore {
       const result = this.db
         .prepare(
           `UPDATE accounts SET
+            email = CASE WHEN ? = 1 THEN ? ELSE email END,
             quota_json = CASE WHEN ? = 1 THEN ? ELSE quota_json END,
             last_refresh_at = ?,
             status = CASE
@@ -341,6 +369,7 @@ export class GatewayStore {
           WHERE id = ?`,
         )
         .run(
+          hasEmail, normalizedEmail,
           hasQuota, quotaJson, patch.lastRefreshAt,
           nextStatus, nextStatus, nextStatus, patch.statusReason,
           nextError,

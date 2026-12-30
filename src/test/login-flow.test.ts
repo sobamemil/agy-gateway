@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readlinkSync, realpath
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
-import { AgyRunner, startInteractiveNoBrowserLogin } from "../cli/agy-runner.js";
+import { AgyRunner, parseLoginStatusIdentity, startInteractiveNoBrowserLogin } from "../cli/agy-runner.js";
 import { prepareIsolatedHome, removeIsolatedHome, validateIsolatedHomePath } from "../cli/isolated-home.js";
 import {
   extractOAuthUrl,
@@ -382,6 +382,98 @@ test("HTTP login flow supports multi-plan selection (Personal + Business) and ca
     assert.equal(cancelled.status, 200);
     assert.equal((cancelled.body as { cancelled: boolean }).cancelled, true);
     assert.equal(existsSync(join(harness.accountsRoot, "cancel-plan")), false);
+  } finally {
+    await harness.close();
+  }
+});
+
+test("parseLoginStatusIdentity parses email and auth label cleanly", () => {
+  assert.deepEqual(parseLoginStatusIdentity("Signed in as Person@Example.COM (Google OAuth).\n"), {
+    email: "person@example.com",
+    authLabel: "Google OAuth",
+  });
+  assert.deepEqual(parseLoginStatusIdentity("\u001b[32mSigned in as work@company.com (Business).\u001b[0m"), {
+    email: "work@company.com",
+    authLabel: "Business",
+  });
+  assert.deepEqual(parseLoginStatusIdentity("Signed in as solo@example.com."), {
+    email: "solo@example.com",
+    authLabel: null,
+  });
+  assert.deepEqual(parseLoginStatusIdentity("Signed in as fake"), {
+    email: null,
+    authLabel: null,
+  });
+});
+
+test("HTTP login flow blocks duplicate (email, plan) accounts while allowing distinct plans on the same email", async () => {
+  const harness = await createTestHarness();
+  try {
+    seedAccount(harness, "existing-one");
+    harness.configure({
+      "existing-one": { autoAuth: true, email: "same@example.com" },
+      "dup-single": { email: "same@example.com", login: { expectedCode: "dup-code" } },
+      "multi-personal": {
+        email: "multi@example.com",
+        login: {
+          expectedCode: "mp-1",
+          plans: ["Google AI Pro", "Gemini Team Standard (Business)"],
+          expectedPlanIndex: 1,
+        },
+      },
+      "multi-business": {
+        email: "multi@example.com",
+        login: {
+          expectedCode: "mp-2",
+          plans: ["Google AI Pro", "Gemini Team Standard (Business)"],
+          expectedPlanIndex: 2,
+        },
+      },
+      "multi-business-dup": {
+        email: "multi@example.com",
+        login: {
+          expectedCode: "mp-3",
+          plans: ["Google AI Pro", "Gemini Team Standard (Business)"],
+          expectedPlanIndex: 2,
+        },
+      },
+    });
+
+    // Even before alpha has been refreshed (email is still NULL in DB), duplicate login backfills and blocks.
+    const dupStart = await harness.http("/api/accounts/login/start", { method: "POST", body: { alias: "dup-single" } });
+    assert.equal(dupStart.status, 201);
+    const dupResp = await harness.http(`/api/accounts/login/${(dupStart.body as { sessionId: string }).sessionId}/code`, {
+      method: "POST",
+      body: { code: "dup-code" },
+    });
+    assert.equal(dupResp.status, 409);
+    assert.equal((dupResp.body as { code: string }).code, "duplicate_account");
+    assert.equal(existsSync(join(harness.accountsRoot, "dup-single")), false);
+
+    // Same email with plan 1 and plan 2 are both allowed.
+    const p1Start = await harness.http("/api/accounts/login/start", { method: "POST", body: { alias: "multi-personal" } });
+    const p1Sid = (p1Start.body as { sessionId: string }).sessionId;
+    assert.equal((await harness.http(`/api/accounts/login/${p1Sid}/code`, { method: "POST", body: { code: "mp-1" } })).status, 200);
+    const p1Done = await harness.http(`/api/accounts/login/${p1Sid}/plan`, { method: "POST", body: { planIndex: 1 } });
+    assert.equal(p1Done.status, 200);
+    assert.equal((p1Done.body as { account: { email: string; planLabel: string } }).account.email, "multi@example.com");
+    assert.equal((p1Done.body as { account: { planLabel: string } }).account.planLabel, "Google AI Pro");
+
+    const p2Start = await harness.http("/api/accounts/login/start", { method: "POST", body: { alias: "multi-business" } });
+    const p2Sid = (p2Start.body as { sessionId: string }).sessionId;
+    assert.equal((await harness.http(`/api/accounts/login/${p2Sid}/code`, { method: "POST", body: { code: "mp-2" } })).status, 200);
+    const p2Done = await harness.http(`/api/accounts/login/${p2Sid}/plan`, { method: "POST", body: { planIndex: 2 } });
+    assert.equal(p2Done.status, 200);
+    assert.equal((p2Done.body as { account: { planLabel: string } }).account.planLabel, "Gemini Team Standard (Business)");
+
+    // Adding plan 2 a second time for the same email is rejected as duplicate_account and cleaned up.
+    const p3Start = await harness.http("/api/accounts/login/start", { method: "POST", body: { alias: "multi-business-dup" } });
+    const p3Sid = (p3Start.body as { sessionId: string }).sessionId;
+    assert.equal((await harness.http(`/api/accounts/login/${p3Sid}/code`, { method: "POST", body: { code: "mp-3" } })).status, 200);
+    const p3Dup = await harness.http(`/api/accounts/login/${p3Sid}/plan`, { method: "POST", body: { planIndex: 2 } });
+    assert.equal(p3Dup.status, 409);
+    assert.equal((p3Dup.body as { code: string }).code, "duplicate_account");
+    assert.equal(existsSync(join(harness.accountsRoot, "multi-business-dup")), false);
   } finally {
     await harness.close();
   }

@@ -81,6 +81,22 @@ export class LoginManager {
     if (!result.ok && result.code === "invalid_code") {
       return result;
     }
+    if (result.ok && "status" in result && result.status === "plan_selection_required") {
+      return result;
+    }
+    this.sessions.delete(sessionId);
+    return result;
+  }
+
+  async submitPlan(sessionId: string, rawPlanIndex: unknown): Promise<LoginSubmitResult> {
+    const session = this.sessions.get(sessionId);
+    if (session === undefined) {
+      return { ok: false, code: "expired", error: "Login session not found or already finished." };
+    }
+    const result = await session.selectPlan(rawPlanIndex);
+    if (!result.ok && result.code === "invalid_plan") {
+      return result;
+    }
     this.sessions.delete(sessionId);
     return result;
   }

@@ -3,7 +3,7 @@ import { createModalLayer, buildModalHeader, progressSegments } from "./modal.js
 import { validateAliasInput, validateProxyInput } from "./format.js";
 import * as api from "./api.js";
 import { actions } from "./state.js";
-import { buildStep2, focusStep2, startTimer, stopTimer, submitCode } from "./modal-add-step2.js";
+import { buildStep2, focusStep2, startTimer, stopTimer, submitCode, submitPlan } from "./modal-add-step2.js";
 import { buildStep3, retryNewSession, retryQuota } from "./modal-add-step3.js";
 import { t } from "./i18n.js";
 
@@ -23,6 +23,9 @@ function createState() {
     code: "",
     codeError: null,
     codeRejected: false,
+    planPrompt: null,
+    selectedPlanIndex: null,
+    planError: null,
     verifyError: null,
     verifying: false,
     expired: false,
@@ -136,6 +139,9 @@ function newSessionState(session) {
     code: "",
     codeError: null,
     codeRejected: false,
+    planPrompt: null,
+    selectedPlanIndex: null,
+    planError: null,
     verifyError: null,
     expired: false,
     urlError: false,
@@ -232,7 +238,11 @@ function submitCurrent(ctl) {
   if (state.step === 1) {
     void submitStep1(ctl);
   } else if (state.step === 2) {
-    void submitCode(ctl);
+    if (state.planPrompt) {
+      void submitPlan(ctl);
+    } else {
+      void submitCode(ctl);
+    }
   } else if (state.result && state.result.kind === "success") {
     ctl.closeAndRefresh();
   } else if (state.result && state.result.kind === "partial") {

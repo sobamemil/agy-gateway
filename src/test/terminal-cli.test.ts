@@ -67,7 +67,7 @@ test("built help, version, accounts, authentication guard and connection errors"
     assert.match(result.stdout, /Usage: agy-gateway/);
   }
   for (const args of [["--version"], ["list", "-v"]]) {
-    assert.equal((await cli(args)).stdout.trim(), "agy-gateway 0.6.1");
+    assert.equal((await cli(args)).stdout.trim(), "agy-gateway 0.7.0");
   }
   const list = await cli(["list", "--gateway-url", harness.baseUrl]);
   assert.equal(list.code, 0, list.stderr);

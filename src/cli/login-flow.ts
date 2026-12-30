@@ -23,8 +23,12 @@ import {
 
 const LOGIN_CAPTURE_CHARACTERS = 262_144;
 const MAX_AUTHORIZATION_CODE_CHARACTERS = 4096;
+const MAX_PLAN_OPTIONS = 50;
 const ANSI_ESCAPE_PATTERN = /\u001b\[[0-?]*[ -/]*[@-~]/g;
 const URL_PATTERN = /https:\/\/[^\s"'<>]+/g;
+const PLAN_PROMPT_PATTERN = /Enter plan number \(1[-–](\d+),\s*or q to cancel\):/i;
+const PLAN_HEADER_PATTERN = /^Select a plan(?:\s+for\s+[^\r\n]+)?:$/i;
+const PLAN_OPTION_PATTERN = /^\s*(?:>\s*)?(\d+)[.)]\s+(.+?)\s*$/;
 const MINUTE_MS = 60_000;
 
 export interface LoginRunnerLike {
@@ -47,6 +51,7 @@ export interface LoginFlowDependencies {
 
 export type LoginFailureCode =
   | "invalid_code"
+  | "invalid_plan"
   | "login_failed"
   | "not_signed_in"
   | "alias_taken"
@@ -54,8 +59,26 @@ export type LoginFailureCode =
   | "expired"
   | "storage_error";
 
+export interface LoginPlanOption {
+  readonly index: number;
+  readonly label: string;
+}
+
+export interface LoginPlanPrompt {
+  readonly header: string;
+  readonly options: readonly LoginPlanOption[];
+}
+
 export type LoginSubmitResult =
   | { readonly ok: true; readonly account: Account; readonly usageWarning: string | null }
+  | {
+      readonly ok: true;
+      readonly status: "plan_selection_required";
+      readonly sessionId: string;
+      readonly alias: string;
+      readonly planPrompt: LoginPlanPrompt;
+      readonly expiresAt: string;
+    }
   | { readonly ok: false; readonly code: LoginFailureCode; readonly error: string };
 
 export interface InteractiveLoginHandle {
@@ -65,6 +88,7 @@ export interface InteractiveLoginHandle {
   readonly loginUrl: string;
   readonly expiresAt: string;
   submitCode(code: string): Promise<LoginSubmitResult>;
+  selectPlan(planIndex: unknown): Promise<LoginSubmitResult>;
   cancel(): Promise<void>;
 }
 
@@ -83,7 +107,16 @@ type UrlWaitOutcome =
   | { readonly kind: "exit" }
   | { readonly kind: "timeout" };
 
-type LoginPhase = "starting" | "waiting_for_code" | "submitting" | "completed" | "cancelled" | "expired" | "failed";
+type LoginPhase =
+  | "starting"
+  | "waiting_for_code"
+  | "submitting"
+  | "selecting_plan"
+  | "submitting_plan"
+  | "completed"
+  | "cancelled"
+  | "expired"
+  | "failed";
 
 interface LoginSessionParameters {
   readonly alias: string;
@@ -134,6 +167,60 @@ export function validateAuthorizationCode(raw: unknown): ValidationResult<string
   return { ok: true, value: trimmed };
 }
 
+export function extractPlanSelectionPrompt(raw: string): LoginPlanPrompt | null {
+  const clean = raw.replace(ANSI_ESCAPE_PATTERN, "");
+  const promptMatch = PLAN_PROMPT_PATTERN.exec(clean);
+  if (promptMatch === null) {
+    return null;
+  }
+  const maxOption = Number.parseInt(promptMatch[1] ?? "", 10);
+  if (!Number.isInteger(maxOption) || maxOption < 1 || maxOption > MAX_PLAN_OPTIONS) {
+    return null;
+  }
+  const beforePrompt = clean.slice(0, promptMatch.index);
+  const lines = beforePrompt.split(/\r?\n/u);
+  let startIndex = 0;
+  let header = "Select a plan:";
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    const trimmed = lines[index]?.trim() ?? "";
+    if (PLAN_HEADER_PATTERN.test(trimmed)) {
+      header = redactAndTrim(trimmed, 200);
+      startIndex = index + 1;
+      break;
+    }
+  }
+  const seen = new Map<number, LoginPlanOption>();
+  for (const line of lines.slice(startIndex)) {
+    const match = PLAN_OPTION_PATTERN.exec(line);
+    if (match === null) {
+      continue;
+    }
+    const index = Number.parseInt(match[1] ?? "", 10);
+    const label = redactAndTrim(match[2] ?? "", 200);
+    if (index >= 1 && index <= maxOption && label.length > 0 && !seen.has(index)) {
+      seen.set(index, { index, label });
+    }
+  }
+  const options = [...seen.values()].sort((left, right) => left.index - right.index);
+  if (options.length === 0) {
+    return null;
+  }
+  return { header, options };
+}
+
+export function validatePlanSelection(raw: unknown, maxIndex: number): ValidationResult<number> {
+  const parsed =
+    typeof raw === "number"
+      ? raw
+      : typeof raw === "string" && /^\s*\d+\s*$/.test(raw)
+        ? Number.parseInt(raw.trim(), 10)
+        : Number.NaN;
+  if (!Number.isInteger(parsed) || parsed < 1 || parsed > maxIndex) {
+    return { ok: false, error: `Plan selection must be an integer between 1 and ${maxIndex}.` };
+  }
+  return { ok: true, value: parsed };
+}
+
 function appendBounded(current: string, chunk: string, limitChars: number): string {
   return current.length >= limitChars ? current : current + chunk;
 }
@@ -152,21 +239,26 @@ class InteractiveLoginSession {
   private readonly expiresAt: string;
   private readonly child: ChildProcessWithoutNullStreams;
   private readonly urlWaiter = Promise.withResolvers<UrlWaitOutcome>();
+  private readonly planPromptWaiter = Promise.withResolvers<LoginPlanPrompt>();
   private readonly exitDeferred = Promise.withResolvers<ChildExit>();
   private readonly completion = Promise.withResolvers<LoginSubmitResult>();
   private rawOutput = "";
+  private postCodeOffset = 0;
   private stdinError: string | null = null;
   private loginUrl: string | null = null;
+  private planPrompt: LoginPlanPrompt | null = null;
   private exitInfo: ChildExit | null = null;
   private phase: LoginPhase = "starting";
   private outcomeSettled = false;
   private commitClaimed = false;
   private onCloseNotified = false;
   private urlWaiterSettled = false;
+  private planPromptSettled = false;
   private cleanupPromise: Promise<unknown> | null = null;
   private expiryTimer: NodeJS.Timeout | null = null;
   private killEscalation: NodeJS.Timeout | null = null;
   private submitPromise: Promise<LoginSubmitResult> | null = null;
+  private planSubmitPromise: Promise<LoginSubmitResult> | null = null;
 
   constructor(params: LoginSessionParameters) {
     this.params = params;
@@ -220,6 +312,7 @@ class InteractiveLoginSession {
       loginUrl,
       expiresAt: this.expiresAt,
       submitCode: (rawCode: string): Promise<LoginSubmitResult> => this.submitCode(rawCode),
+      selectPlan: (rawPlanIndex: unknown): Promise<LoginSubmitResult> => this.selectPlan(rawPlanIndex),
       cancel: (): Promise<void> => this.cancel(),
     };
   }
@@ -242,13 +335,21 @@ class InteractiveLoginSession {
 
   private appendOutput(chunk: string): void {
     this.rawOutput = appendBounded(this.rawOutput, chunk, LOGIN_CAPTURE_CHARACTERS);
-    if (this.loginUrl !== null) {
+    if (this.loginUrl === null) {
+      const found = extractOAuthUrl(this.rawOutput);
+      if (found !== null) {
+        this.loginUrl = found;
+        this.settleUrlWaiter({ kind: "url", url: found });
+      }
       return;
     }
-    const found = extractOAuthUrl(this.rawOutput);
-    if (found !== null) {
-      this.loginUrl = found;
-      this.settleUrlWaiter({ kind: "url", url: found });
+    if (this.phase === "submitting" && !this.planPromptSettled) {
+      const prompt = extractPlanSelectionPrompt(this.rawOutput.slice(this.postCodeOffset));
+      if (prompt !== null) {
+        this.planPrompt = prompt;
+        this.planPromptSettled = true;
+        this.planPromptWaiter.resolve(prompt);
+      }
     }
   }
 
@@ -264,6 +365,8 @@ class InteractiveLoginSession {
     }
     if (this.phase === "waiting_for_code") {
       this.failRunning(`agy login exited before an authorization code was submitted: ${this.exitSummary(info)}`);
+    } else if (this.phase === "selecting_plan") {
+      this.failRunning(`agy login exited before a plan was selected: ${this.exitSummary(info)}`);
     }
   }
 
@@ -362,7 +465,7 @@ class InteractiveLoginSession {
   }
 
   private async persistAccount(usage: UsageFetchResult): Promise<LoginSubmitResult> {
-    if (this.outcomeSettled || this.commitClaimed || this.phase !== "submitting") {
+    if (this.outcomeSettled || this.commitClaimed || (this.phase !== "submitting" && this.phase !== "submitting_plan")) {
       return this.completion.promise;
     }
     const { alias, proxyUrl, homePath, deps } = this.params;
@@ -396,14 +499,8 @@ class InteractiveLoginSession {
     }
   }
 
-  private async performSubmit(code: string): Promise<LoginSubmitResult> {
-    if (this.phase !== "waiting_for_code" || this.outcomeSettled) {
-      return this.completion.promise;
-    }
-    this.phase = "submitting";
-    this.child.stdin.end(`${code}\n`);
-    const exit = await this.exitDeferred.promise;
-    if (this.outcomeSettled || this.phase !== "submitting") {
+  private async finishAfterChildExit(exit: ChildExit, activePhase: "submitting" | "submitting_plan"): Promise<LoginSubmitResult> {
+    if (this.outcomeSettled || this.phase !== activePhase) {
       return this.completion.promise;
     }
     if (exit.error !== null || exit.code !== 0) {
@@ -415,20 +512,64 @@ class InteractiveLoginSession {
       mode: "isolated",
     };
     const status = await this.params.deps.runner.checkLoginStatus(target);
-    if (this.outcomeSettled || this.phase !== "submitting") {
+    if (this.outcomeSettled || this.phase !== activePhase) {
       return this.completion.promise;
     }
     if (!status.loggedIn) {
       return this.failSubmission("not_signed_in", `Login did not produce a signed-in session: ${status.summary}`);
     }
     const usage = await this.params.deps.runner.fetchUsage(target, Date.now());
-    if (this.outcomeSettled || this.phase !== "submitting") {
+    if (this.outcomeSettled || this.phase !== activePhase) {
       return this.completion.promise;
     }
     return this.persistAccount(usage);
   }
 
+  private async performSubmit(code: string): Promise<LoginSubmitResult> {
+    if (this.phase !== "waiting_for_code" || this.outcomeSettled) {
+      return this.completion.promise;
+    }
+    this.phase = "submitting";
+    this.postCodeOffset = this.rawOutput.length;
+    this.child.stdin.write(`${code}\n`);
+    const next = await Promise.race([
+      this.exitDeferred.promise.then((exit) => ({ kind: "exit" as const, exit })),
+      this.planPromptWaiter.promise.then((prompt) => ({ kind: "plan_prompt" as const, prompt })),
+    ]);
+    if (this.outcomeSettled || this.phase !== "submitting") {
+      return this.completion.promise;
+    }
+    if (next.kind === "plan_prompt") {
+      if (this.exitInfo !== null) {
+        return this.finishAfterChildExit(this.exitInfo, "submitting");
+      }
+      this.phase = "selecting_plan";
+      return {
+        ok: true,
+        status: "plan_selection_required",
+        sessionId: this.sessionId,
+        alias: this.params.alias,
+        planPrompt: next.prompt,
+        expiresAt: this.expiresAt,
+      };
+    }
+    return this.finishAfterChildExit(next.exit, "submitting");
+  }
+
+  private async performSelectPlan(planIndex: number): Promise<LoginSubmitResult> {
+    if (this.phase !== "selecting_plan" || this.outcomeSettled) {
+      return this.completion.promise;
+    }
+    this.phase = "submitting_plan";
+    this.child.stdin.end(`${planIndex}\n`);
+    const exit = await this.exitDeferred.promise;
+    return this.finishAfterChildExit(exit, "submitting_plan");
+  }
+
   private submitCode(rawCode: string): Promise<LoginSubmitResult> {
+    if (this.outcomeSettled) {
+      return this.completion.promise;
+    }
     if (this.submitPromise !== null) {
       return this.submitPromise;
     }
@@ -438,6 +579,33 @@ class InteractiveLoginSession {
     }
     this.submitPromise = this.performSubmit(validation.value);
     return this.submitPromise;
+  }
+
+  private selectPlan(rawPlanIndex: unknown): Promise<LoginSubmitResult> {
+    if (this.outcomeSettled) {
+      return this.completion.promise;
+    }
+    if (this.planSubmitPromise !== null) {
+      return this.planSubmitPromise;
+    }
+    if (this.phase !== "selecting_plan" || this.planPrompt === null) {
+      return Promise.resolve({
+        ok: false,
+        code: "invalid_plan",
+        error: "This login session is not waiting for a plan selection.",
+      });
+    }
+    const maxIndex = this.planPrompt.options.reduce((max, option) => Math.max(max, option.index), 0);
+    const validation = validatePlanSelection(rawPlanIndex, maxIndex);
+    if (!validation.ok || !this.planPrompt.options.some((option) => option.index === validation.value)) {
+      return Promise.resolve({
+        ok: false,
+        code: "invalid_plan",
+        error: validation.ok ? `Plan option ${validation.value} is not available.` : validation.error,
+      });
+    }
+    this.planSubmitPromise = this.performSelectPlan(validation.value);
+    return this.planSubmitPromise;
   }
 
   private async cancel(): Promise<void> {

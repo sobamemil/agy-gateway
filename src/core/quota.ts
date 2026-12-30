@@ -14,6 +14,7 @@ type QuotaBucketId = (typeof QUOTA_BUCKET_IDS)[number];
 const QUOTA_BUCKET_ID_SET: ReadonlySet<string> = new Set<string>(QUOTA_BUCKET_IDS);
 const PERCENT_SCALE = 100;
 const PERCENT_DECIMALS = 2;
+const DISABLED_QUOTA_WINDOW: QuotaWindow = { remainingPct: 0, resetAt: null, disabled: true };
 
 export type QuotaParseResult =
   | { readonly ok: true; readonly snapshot: QuotaSnapshot }
@@ -78,22 +79,27 @@ function collectBuckets(groups: readonly unknown[]): Record<QuotaBucketId, Quota
       collected.set(bucketId, parsed);
     }
   }
-  for (const bucketId of QUOTA_BUCKET_IDS) {
-    if (!collected.has(bucketId)) {
-      return `missing quota bucket: ${bucketId}`;
-    }
+  const geminiWeekly = collected.get("gemini-weekly");
+  if (geminiWeekly === undefined) {
+    return "missing quota bucket: gemini-weekly";
+  }
+  const thirdParty5h = collected.get("3p-5h");
+  const thirdPartyWeekly = collected.get("3p-weekly");
+  if (thirdParty5h !== undefined && thirdPartyWeekly === undefined) {
+    return "missing quota bucket: 3p-weekly";
   }
   return {
-    "gemini-5h": collected.get("gemini-5h") as QuotaWindow,
-    "gemini-weekly": collected.get("gemini-weekly") as QuotaWindow,
-    "3p-5h": collected.get("3p-5h") as QuotaWindow,
-    "3p-weekly": collected.get("3p-weekly") as QuotaWindow,
+    "gemini-5h": collected.get("gemini-5h") ?? DISABLED_QUOTA_WINDOW,
+    "gemini-weekly": geminiWeekly,
+    "3p-5h": thirdParty5h ?? DISABLED_QUOTA_WINDOW,
+    "3p-weekly": thirdPartyWeekly ?? DISABLED_QUOTA_WINDOW,
   };
 }
 
 /**
  * Pure parser for `agy usage --json`.
- * Expected path: command.data.groups[].buckets[] with ids gemini-5h, gemini-weekly, 3p-5h, 3p-weekly.
+ * Requires `gemini-weekly`; omitted `gemini-5h` or omitted `3p-*` windows (such as Business Team or Starter tiers)
+ * are represented as disabled windows so Gemini routing stays active while unsupported 3P buckets are skipped.
  */
 export function parseUsagePayload(payload: unknown, nowMs: number): QuotaParseResult {
   if (!isRecord(payload)) {

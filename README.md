@@ -11,7 +11,7 @@ Auto Quota Routing • Multi-Turn Sticky Cache • OpenAI `/v1` & ACP • Dual-T
 ![Node >=24.0.0](https://img.shields.io/badge/Node-%3E%3D24.0.0-339933?style=flat-square&logo=node.js&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6?style=flat-square&logo=typescript&logoColor=white)
 ![Zero Runtime Deps](https://img.shields.io/badge/runtime%20deps-0-111827?style=flat-square)
-![Version 0.6.1](https://img.shields.io/badge/version-0.6.1-2563EB?style=flat-square)
+![Version 0.7.0](https://img.shields.io/badge/version-0.7.0-2563EB?style=flat-square)
 ![MIT License](https://img.shields.io/badge/license-MIT-6B7280?style=flat-square)
 
 </div>
@@ -74,8 +74,8 @@ Auto Quota Routing • Multi-Turn Sticky Cache • OpenAI `/v1` & ACP • Dual-T
       Pins continuation turns to the same account and conversation ID when message prefixes match exactly.
     </td>
     <td width="50%">
-      <strong>Isolated Homes and Warm Reuse</strong><br>
-      Separates XDG state per account and keeps idle isolated <code>agy server</code> processes warm for 15 minutes.
+      <strong>Isolated Homes, Multi-Plan & Warm Reuse</strong><br>
+      Separates XDG state per account, supports choosing between Personal and Business plans on the same Google ID, and keeps idle isolated <code>agy server</code> processes warm for 15 minutes.
     </td>
   </tr>
   <tr>
@@ -138,6 +138,8 @@ agy-gateway doctor --fix
 **Shared development settings.** Isolated launches repair links to existing host paths for `.gemini/config/{rules,skills}`, `.gemini/antigravity-cli/{skills,hooks,knowledge}`, `.gitconfig`, `.gitignore_global`, `.config/git`, and `.ssh`. These links grant access to host SSH credentials and hooks. Writes through them affect the host. Use trusted projects and tooling. Login state, settings, conversations and installation IDs stay separate.
 
 Isolated children set `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` so `agy` stores OAuth tokens strictly inside each isolated home without touching OS keyrings (avoiding macOS default keychain reset prompts when `$HOME/Library` is absent). On Linux, isolated children also drop `DBUS_SESSION_BUS_ADDRESS` and `GNOME_KEYRING_CONTROL`. On macOS, isolated launches require an absent `Library`. Existing isolated homes with a legacy `antigravity-oauth-token-unified` fallback token are migrated automatically on launch or `doctor --fix`. Host accounts bypass home repair and keep their OS keyring settings.
+
+**Multi-plan & Business accounts.** If one Google account has multiple plans (such as Personal and Business Team plans with separate quotas), add the account once per plan under distinct aliases. After pasting the OAuth code, the console displays the CLI's plan picker (`Select a plan:`) so you can bind each alias to a different plan. Gemini-only plans (such as Business Team without 3P quota buckets or weekly-only Starter tiers) keep full Gemini quota tracking and routing while marking unsupported 3P windows as disabled.
 
 ## Client Setup
 
@@ -315,7 +317,7 @@ Any catalog model ID may append a reasoning effort suffix (`none`, `low`, `mediu
 
 | Method and Path | Description |
 | --- | --- |
-| `GET /health` | Service status, name, version (`0.6.1`), and uptime |
+| `GET /health` | Service status, name, version (`0.7.0`), and uptime |
 | `GET /v1/models` | OpenAI-compatible model catalog with `agy_bucket` |
 | `POST /v1/chat/completions` | Chat completion endpoint (streaming SSE or JSON, optional `reasoning_effort`) |
 | `GET /api/overview` | Auth state, model count, account summary, active requests, and daily totals |
@@ -325,7 +327,8 @@ Any catalog model ID may append a reasoning effort suffix (`none`, `low`, `mediu
 | `GET /api/accounts` | List configured accounts with quota snapshots |
 | `POST /api/accounts/import-host` | Import the existing host `agy` login as a `host` account |
 | `POST /api/accounts/login/start` | Start a browserless isolated account login session |
-| `POST /api/accounts/login/:sessionId/code` | Submit the verification code for an active login session |
+| `POST /api/accounts/login/:sessionId/code` | Submit the verification code for an active login session (returns `status: "plan_selection_required"` with `planPrompt` when the Google account has multiple plans) |
+| `POST /api/accounts/login/:sessionId/plan` | Submit `{ planIndex }` to select a plan when `code` returned `plan_selection_required` |
 | `POST /api/accounts/login/:sessionId/cancel` | Cancel an active login session |
 | `GET`, `PATCH`, `PUT`, `DELETE /api/accounts/:id` | Read, edit alias/proxy, pause/resume, or delete an account |
 | `PUT`, `POST /api/accounts/reorder` | Update account priority order |

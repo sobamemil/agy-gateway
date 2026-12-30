@@ -62,7 +62,7 @@ function openAccountInspector(vm, trigger) {
   const resetGrid = h(
     "dl",
     { class: "drawer-grid" },
-    drawerKv(t("account.kvGemini5hReset"), quota?.gemini5h?.resetAt ? formatFullTitle(quota.gemini5h.resetAt) : t("common.noInfo"), { mono: true }),
+    drawerKv(t("account.kvGemini5hReset"), quota?.gemini5h?.disabled ? t("common.unsupported") : quota?.gemini5h?.resetAt ? formatFullTitle(quota.gemini5h.resetAt) : t("common.noInfo"), { mono: true }),
     drawerKv(t("account.kvGeminiWkReset"), quota?.geminiWeekly?.resetAt ? formatFullTitle(quota.geminiWeekly.resetAt) : t("common.noInfo"), { mono: true }),
     drawerKv(t("account.kv3p5hReset"), quota?.thirdParty5h?.disabled ? t("common.unsupported") : quota?.thirdParty5h?.resetAt ? formatFullTitle(quota.thirdParty5h.resetAt) : t("common.noInfo"), { mono: true }),
     drawerKv(t("account.kvLastRefresh"), vm.account.lastRefreshAt ? formatFullTitle(vm.account.lastRefreshAt) : t("common.noRecord"), { mono: true }),

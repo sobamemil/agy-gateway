@@ -26,7 +26,7 @@ import {
 
 const ACCOUNT_ITEM_PATTERN = /^\/api\/accounts\/([^/]+)$/;
 const REFRESH_PATTERN = /^\/api\/accounts\/([^/]+)\/refresh$/;
-const LOGIN_ACTION_PATTERN = /^\/api\/accounts\/login\/([^/]+)\/(code|cancel)$/;
+const LOGIN_ACTION_PATTERN = /^\/api\/accounts\/login\/([^/]+)\/(code|plan|cancel)$/;
 const GET_ONLY = ["GET"] as const;
 const POST_ONLY = ["POST"] as const;
 const DEFAULT_LOG_LIMIT = 100;
@@ -85,6 +85,7 @@ async function handleLoginStart(ctx: GatewayContext, req: IncomingMessage, res: 
 function loginFailureStatus(code: string): number {
   switch (code) {
     case "invalid_code":
+    case "invalid_plan":
     case "login_failed": {
       return 400;
     }
@@ -130,10 +131,23 @@ async function handleLoginAction(
     sendError(res, body.status, body.error, "invalid_body");
     return;
   }
-  const code = isRecord(body.value) ? body.value.code : undefined;
-  const result = await ctx.logins.submitCode(sessionId, code);
+  const result =
+    action === "plan"
+      ? await ctx.logins.submitPlan(sessionId, isRecord(body.value) ? body.value.planIndex : undefined)
+      : await ctx.logins.submitCode(sessionId, isRecord(body.value) ? body.value.code : undefined);
   if (!result.ok) {
     sendJson(res, loginFailureStatus(result.code), { ok: false, error: result.error, code: result.code });
+    return;
+  }
+  if ("status" in result) {
+    sendJson(res, 200, {
+      ok: true,
+      status: result.status,
+      sessionId: result.sessionId,
+      alias: result.alias,
+      planPrompt: result.planPrompt,
+      expiresAt: result.expiresAt,
+    });
     return;
   }
   const latest = ctx.store.getAccount(result.account.id) ?? result.account;

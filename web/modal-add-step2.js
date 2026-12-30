@@ -93,9 +93,16 @@ function buildWaitingRow(ctl) {
       "div",
       { class: "waiting-row" },
       h("div", { class: "waiting-row__left" }, icon("alert"), h("span", { text: t("add.expired") })),
+      state.planPrompt
+        ? makeButton({ variant: "secondary", label: t("add.newUrl"), onClick: () => requestNewUrl(ctl, true), className: "copy-btn" })
+        : null,
     );
   }
-  const label = state.verifying ? t("add.verifying") : t("add.waiting");
+  const label = state.verifying
+    ? t("add.verifying")
+    : state.planPrompt
+      ? t("add.planWaiting")
+      : t("add.waiting");
   const timer = state.verifying ? null : h("span", { class: "waiting-row__timer", text: t("add.elapsed", { time: formatElapsed(state.elapsed) }) });
   state.timerNode = timer;
   return h("div", { class: "waiting-row" }, h("div", { class: "waiting-row__left" }, spinner(), h("span", { text: label })), timer);
@@ -146,17 +153,74 @@ function buildCodeSection(ctl, disabled) {
   );
 }
 
+function buildPlanSection(ctl, disabled) {
+  const state = ctl.state;
+  const prompt = state.planPrompt;
+  const group = h("div", { class: "radio-group plan-group", role: "radiogroup", "aria-label": t("add.planLabel") });
+  const options = Array.isArray(prompt?.options) ? prompt.options : [];
+  for (const option of options) {
+    const selected = state.selectedPlanIndex === option.index;
+    const input = h("input", {
+      type: "radio",
+      name: "login-plan",
+      value: String(option.index),
+      checked: selected,
+      disabled,
+    });
+    input.addEventListener("change", () => {
+      if (!input.checked) {
+        return;
+      }
+      state.selectedPlanIndex = option.index;
+      state.planError = null;
+      ctl.render();
+    });
+    const row = h(
+      "label",
+      { class: `radio-row${selected ? " is-selected" : ""}` },
+      input,
+      h("span", { class: "radio-mark", "aria-hidden": "true" }),
+      h(
+        "span",
+        { class: "radio-row__body" },
+        h(
+          "span",
+          { class: "radio-row__title" },
+          h("span", { class: "plan-option__num", text: `${option.index}.` }),
+          h("span", { text: option.label }),
+        ),
+      ),
+    );
+    group.append(row);
+  }
+  const errorNode = h("div", { class: "field__error", id: "login-plan-error", text: state.planError ?? "", hidden: !state.planError });
+  return h(
+    "div",
+    { class: "code-section" },
+    h(
+      "div",
+      { class: "field__label-row" },
+      h("span", { class: "field__label", text: t("add.planLabel") }),
+      prompt?.header ? h("span", { class: "field__counter", text: prompt.header }) : null,
+    ),
+    group,
+    h("div", { class: "field__helper", text: t("add.planHelper") }),
+    errorNode,
+  );
+}
+
 function buildFooter(ctl) {
   const state = ctl.state;
   const busy = state.verifying || state.urlLoading;
+  const submitLabel = state.planPrompt ? t("add.planConfirm") : t("add.completeAuth");
   const cancel = makeButton({ variant: "ghost", label: t("common.cancel"), onClick: () => ctl.cancel() });
   cancel.disabled = busy;
-  const submit = makeButton({ variant: "primary", label: t("add.completeAuth") });
+  const submit = makeButton({ variant: "primary", label: submitLabel });
   submit.type = "submit";
   if (state.verifying) {
-    setBusy(submit, true, t("add.verifyingBtn"), null, t("add.completeAuth"));
+    setBusy(submit, true, t("add.verifyingBtn"), null, submitLabel);
   } else if (state.urlLoading) {
-    setBusy(submit, true, t("common.preparing"), null, t("add.completeAuth"));
+    setBusy(submit, true, t("common.preparing"), null, submitLabel);
   } else if (state.expired || state.urlError) {
     submit.disabled = true;
   }
@@ -165,28 +229,40 @@ function buildFooter(ctl) {
 
 export function buildStep2(ctl) {
   const state = ctl.state;
+  const selectingPlan = Boolean(state.planPrompt);
   const { header, closeButton } = buildModalHeader({
     eyebrow: t("add.step2Eyebrow"),
     titleId: "add-account-title",
-    title: t("add.step2Title"),
+    title: selectingPlan ? t("add.planTitle") : t("add.step2Title"),
     onClose: () => ctl.cancel(),
     segments: progressSegments(1, 1),
   });
   closeButton.disabled = state.verifying || state.urlLoading;
   const disabled = state.expired || state.urlError || state.urlLoading || state.verifying;
-  const body = h("div", { class: "modal__body" }, h("div", { class: "step-fade" }, h("p", { class: "modal__intro", text: t("add.step2Intro") })));
+  const body = h(
+    "div",
+    { class: "modal__body" },
+    h("div", { class: "step-fade" }, h("p", { class: "modal__intro", text: selectingPlan ? t("add.planIntro") : t("add.step2Intro") })),
+  );
   const content = body.firstChild;
-  if (state.urlError) {
+  if (selectingPlan) {
+    const waiting = buildWaitingRow(ctl);
+    if (waiting) {
+      content.append(waiting);
+    }
+    content.append(buildPlanSection(ctl, disabled));
+  } else if (state.urlError) {
     content.append(buildBanner({ kind: "error", text: t("add.urlError"), actionLabel: t("common.retry"), onAction: () => requestNewUrl(ctl, true) }));
     content.append(h("div", { style: { height: "16px" } }));
+    content.append(buildCodeSection(ctl, disabled));
   } else {
     content.append(buildUrlSection(ctl));
     const waiting = buildWaitingRow(ctl);
     if (waiting) {
       content.append(waiting);
     }
+    content.append(buildCodeSection(ctl, disabled));
   }
-  content.append(buildCodeSection(ctl, disabled));
   if (state.verifyError) {
     content.append(h("div", { class: "modal__banner" }, buildBanner({ kind: "error", text: state.verifyError })));
   }
@@ -196,6 +272,13 @@ export function buildStep2(ctl) {
 export function focusStep2(ctl) {
   const state = ctl.state;
   const dialog = ctl.layer.dialog;
+  if (state.planPrompt) {
+    const checked = dialog.querySelector('input[name="login-plan"]:checked') ?? dialog.querySelector('input[name="login-plan"]');
+    if (checked && !checked.disabled) {
+      checked.focus();
+      return;
+    }
+  }
   const textarea = dialog.querySelector("#login-code");
   if ((state.codeError || state.verifyError) && textarea && !textarea.disabled) {
     textarea.focus();
@@ -240,6 +323,9 @@ export async function requestNewUrl(ctl, fromExpired) {
   state.expired = false;
   state.codeError = null;
   state.codeRejected = false;
+  state.planPrompt = null;
+  state.selectedPlanIndex = null;
+  state.planError = null;
   state.verifyError = null;
   state.elapsed = 0;
   stopTimer(ctl);
@@ -300,11 +386,28 @@ export async function submitCode(ctl) {
   state.verifying = true;
   state.codeError = null;
   state.codeRejected = false;
+  state.planPrompt = null;
+  state.selectedPlanIndex = null;
+  state.planError = null;
   state.verifyError = null;
   stopTimer(ctl);
   ctl.render();
   const result = await api.submitLoginCode(state.session.sessionId, code);
   state.verifying = false;
+  if (result.ok && result.data.ok && result.data.status === "plan_selection_required" && result.data.planPrompt) {
+    const prompt = result.data.planPrompt;
+    const first = Array.isArray(prompt.options) && prompt.options.length > 0 ? prompt.options[0].index : null;
+    state.planPrompt = prompt;
+    state.selectedPlanIndex = first;
+    state.planError = null;
+    state.verifyError = null;
+    if (typeof result.data.expiresAt === "string") {
+      state.session.expiresAt = result.data.expiresAt;
+    }
+    startTimer(ctl);
+    ctl.render();
+    return;
+  }
   if (result.ok && result.data.ok && result.data.account) {
     ctl.finishLogin(result.data);
     return;
@@ -340,6 +443,64 @@ export async function submitCode(ctl) {
   }
   if (codeName === "invalid_code") {
     rejectInline(ctl);
+    return;
+  }
+  state.step = 3;
+  state.result = { kind: "error", errorType: "unknown", alias, proxyUrl: state.session.proxyUrl };
+  ctl.render();
+}
+
+export async function submitPlan(ctl) {
+  const state = ctl.state;
+  if (state.verifying || state.expired || state.urlLoading || !state.session || !state.planPrompt) {
+    return;
+  }
+  const planIndex = state.selectedPlanIndex;
+  if (!Number.isInteger(planIndex) || planIndex < 1) {
+    state.planError = t("add.planRequired");
+    ctl.render();
+    return;
+  }
+  state.verifying = true;
+  state.planError = null;
+  state.verifyError = null;
+  stopTimer(ctl);
+  ctl.render();
+  const result = await api.submitLoginPlan(state.session.sessionId, planIndex);
+  state.verifying = false;
+  if (result.ok && result.data.ok && result.data.account) {
+    ctl.finishLogin(result.data);
+    return;
+  }
+  if (result.status === 0) {
+    state.verifyError = t("add.transportError");
+    startTimer(ctl);
+    ctl.render();
+    return;
+  }
+  const codeName = result.data.code;
+  const alias = state.session.alias;
+  if (codeName === "invalid_plan") {
+    state.planError = t("add.planInvalid");
+    startTimer(ctl);
+    ctl.render();
+    return;
+  }
+  if (codeName === "expired" || codeName === "cancelled") {
+    state.step = 3;
+    state.result = { kind: "error", errorType: "expired", alias, proxyUrl: state.session.proxyUrl };
+    ctl.render();
+    return;
+  }
+  if (codeName === "alias_taken") {
+    ctl.revertToDuplicateAlias();
+    return;
+  }
+  if (codeName === "login_failed" || codeName === "not_signed_in") {
+    const outcome = classifyLoginFailure(codeName, result.data.error);
+    state.step = 3;
+    state.result = { kind: "error", errorType: outcome === "inline" ? "unknown" : outcome, alias, proxyUrl: state.session.proxyUrl };
+    ctl.render();
     return;
   }
   state.step = 3;

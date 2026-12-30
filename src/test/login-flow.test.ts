@@ -5,7 +5,12 @@ import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { AgyRunner, startInteractiveNoBrowserLogin } from "../cli/agy-runner.js";
 import { prepareIsolatedHome, removeIsolatedHome, validateIsolatedHomePath } from "../cli/isolated-home.js";
-import { extractOAuthUrl, validateAuthorizationCode } from "../cli/login-flow.js";
+import {
+  extractOAuthUrl,
+  extractPlanSelectionPrompt,
+  validateAuthorizationCode,
+  validatePlanSelection,
+} from "../cli/login-flow.js";
 import { GatewayStore } from "../store/db.js";
 import { REAL_USAGE_PAYLOAD, installFakeAgy, successStreamEvents, type FakeAgyConfig } from "./fakes.js";
 import { createTestHarness, seedAccount, type TestHarness } from "./server-harness.js";
@@ -264,5 +269,120 @@ test("pending interactive login auto-expires and removes its incomplete director
   } finally {
     store.close();
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("extractPlanSelectionPrompt and validatePlanSelection parse multi-plan CLI prompts cleanly", () => {
+  const raw = [
+    "\u001b[1mSelect a plan for person@example.com:\u001b[0m",
+    "  1. Google AI Pro",
+    "  2. Gemini Team Standard (Business)",
+    "Enter plan number (1-2, or q to cancel): ",
+  ].join("\n");
+  const parsed = extractPlanSelectionPrompt(raw);
+  assert.deepEqual(parsed, {
+    header: "Select a plan for person@example.com:",
+    options: [
+      { index: 1, label: "Google AI Pro" },
+      { index: 2, label: "Gemini Team Standard (Business)" },
+    ],
+  });
+  assert.equal(extractPlanSelectionPrompt("Paste the authorization code and press Enter:"), null);
+  assert.deepEqual(validatePlanSelection(2, 2), { ok: true, value: 2 });
+  assert.deepEqual(validatePlanSelection(" 1 ", 2), { ok: true, value: 1 });
+  assert.equal(validatePlanSelection(0, 2).ok, false);
+  assert.equal(validatePlanSelection(3, 2).ok, false);
+  assert.equal(validatePlanSelection(1.5, 2).ok, false);
+  assert.equal(validatePlanSelection("q", 2).ok, false);
+});
+
+test("HTTP login flow supports multi-plan selection (Personal + Business) and cancel during plan selection", async () => {
+  const harness = await createTestHarness();
+  try {
+    harness.configure({
+      "biz-account": {
+        login: {
+          expectedCode: "multi-plan-code",
+          planHeader: "Select a plan for same-id@example.com:",
+          plans: ["Google AI Pro", "Gemini Team Standard (Business)"],
+          expectedPlanIndex: 2,
+        },
+      },
+      "cancel-plan": {
+        login: {
+          expectedCode: "cancel-plan-code",
+          plans: ["Google AI Pro", "Gemini Team Standard (Business)"],
+        },
+      },
+    });
+
+    const started = await harness.http("/api/accounts/login/start", {
+      method: "POST",
+      body: { alias: "biz-account" },
+    });
+    assert.equal(started.status, 201);
+    const sessionId = (started.body as { sessionId: string }).sessionId;
+
+    const codeResp = await harness.http(`/api/accounts/login/${sessionId}/code`, {
+      method: "POST",
+      body: { code: "multi-plan-code" },
+    });
+    assert.equal(codeResp.status, 200);
+    const codeBody = codeResp.body as {
+      ok: boolean;
+      status: string;
+      sessionId: string;
+      alias: string;
+      planPrompt: { header: string; options: Array<{ index: number; label: string }> };
+    };
+    assert.equal(codeBody.ok, true);
+    assert.equal(codeBody.status, "plan_selection_required");
+    assert.equal(codeBody.sessionId, sessionId);
+    assert.deepEqual(codeBody.planPrompt.options, [
+      { index: 1, label: "Google AI Pro" },
+      { index: 2, label: "Gemini Team Standard (Business)" },
+    ]);
+
+    // Invalid plan selection keeps the session alive for retry.
+    const invalidPlan = await harness.http(`/api/accounts/login/${sessionId}/plan`, {
+      method: "POST",
+      body: { planIndex: 99 },
+    });
+    assert.equal(invalidPlan.status, 400);
+    assert.equal((invalidPlan.body as { code: string }).code, "invalid_plan");
+
+    // Valid plan selection completes sign-in and persists the account.
+    const planResp = await harness.http(`/api/accounts/login/${sessionId}/plan`, {
+      method: "POST",
+      body: { planIndex: 2 },
+    });
+    assert.equal(planResp.status, 200);
+    const planBody = planResp.body as { ok: boolean; account: { alias: string; status: string } };
+    assert.equal(planBody.ok, true);
+    assert.equal(planBody.account.alias, "biz-account");
+    assert.equal(planBody.account.status, "ok");
+
+    // Cancelling during plan selection cleans up the child process and isolated home.
+    const startedCancel = await harness.http("/api/accounts/login/start", {
+      method: "POST",
+      body: { alias: "cancel-plan" },
+    });
+    assert.equal(startedCancel.status, 201);
+    const cancelSessionId = (startedCancel.body as { sessionId: string }).sessionId;
+    const cancelCode = await harness.http(`/api/accounts/login/${cancelSessionId}/code`, {
+      method: "POST",
+      body: { code: "cancel-plan-code" },
+    });
+    assert.equal(cancelCode.status, 200);
+    assert.equal((cancelCode.body as { status: string }).status, "plan_selection_required");
+    const cancelled = await harness.http(`/api/accounts/login/${cancelSessionId}/cancel`, {
+      method: "POST",
+      body: {},
+    });
+    assert.equal(cancelled.status, 200);
+    assert.equal((cancelled.body as { cancelled: boolean }).cancelled, true);
+    assert.equal(existsSync(join(harness.accountsRoot, "cancel-plan")), false);
+  } finally {
+    await harness.close();
   }
 });

@@ -83,6 +83,10 @@ export function submitLoginCode(sessionId, code) {
   return request("POST", `/api/accounts/login/${encodeURIComponent(sessionId)}/code`, { code });
 }
 
+export function submitLoginPlan(sessionId, planIndex) {
+  return request("POST", `/api/accounts/login/${encodeURIComponent(sessionId)}/plan`, { planIndex });
+}
+
 export function cancelLogin(sessionId) {
   return request("POST", `/api/accounts/login/${encodeURIComponent(sessionId)}/cancel`, {}, { keepalive: true });
 }

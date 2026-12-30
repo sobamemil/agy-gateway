@@ -150,6 +150,9 @@ export async function retryNewSession(ctl) {
     state.code = "";
     state.codeError = null;
     state.codeRejected = false;
+    state.planPrompt = null;
+    state.selectedPlanIndex = null;
+    state.planError = null;
     state.verifyError = null;
     state.expired = false;
     state.urlError = false;

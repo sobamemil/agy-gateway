@@ -11,7 +11,7 @@ Auto Quota Routing • Multi-Turn Sticky Cache • OpenAI `/v1` & ACP • Dual-T
 ![Node >=24.0.0](https://img.shields.io/badge/Node-%3E%3D24.0.0-339933?style=flat-square&logo=node.js&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6?style=flat-square&logo=typescript&logoColor=white)
 ![Zero Runtime Deps](https://img.shields.io/badge/runtime%20deps-0-111827?style=flat-square)
-![Version 0.7.1](https://img.shields.io/badge/version-0.7.1-2563EB?style=flat-square)
+![Version 0.7.2](https://img.shields.io/badge/version-0.7.2-2563EB?style=flat-square)
 ![MIT License](https://img.shields.io/badge/license-MIT-6B7280?style=flat-square)
 
 </div>
@@ -317,7 +317,7 @@ Any catalog model ID may append a reasoning effort suffix (`none`, `low`, `mediu
 
 | Method and Path | Description |
 | --- | --- |
-| `GET /health` | Service status, name, version (`0.7.1`), and uptime |
+| `GET /health` | Service status, name, version (`0.7.2`), and uptime |
 | `GET /v1/models` | OpenAI-compatible model catalog with `agy_bucket` |
 | `POST /v1/chat/completions` | Chat completion endpoint (streaming SSE or JSON, optional `reasoning_effort`) |
 | `GET /api/overview` | Auth state, model count, account summary, active requests, and daily totals |

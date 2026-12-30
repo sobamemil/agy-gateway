@@ -96,6 +96,27 @@ input.on("line", line => {
       text(" limit: 100 requests per minute.");
       return send({id,result:{stopReason:"end_turn"}});
     }
+    if (scenario === "post-tool-newline-prose") {
+      update({sessionUpdate:"tool_call",toolCallId:"t",title:"read",kind:"read"});
+      text("Reading completed.\\n");
+      text("API");
+      text(" usage");
+      text(" limit: 100 requests per minute.");
+      return send({id,result:{stopReason:"end_turn"}});
+    }
+    if (scenario === "post-tool-newline-executor") {
+      update({sessionUpdate:"tool_call",toolCallId:"t",title:"read",kind:"read"});
+      text("Reading completed.\\n");
+      text("Agent ");
+      text("executor error: 429 quota exhausted");
+      return send({id,result:{stopReason:"end_turn"}});
+    }
+    if (scenario === "post-tool-newline-executor-single") {
+      update({sessionUpdate:"tool_call",toolCallId:"t",title:"read",kind:"read"});
+      text("Reading completed.\\n");
+      text("Agent executor error: 429 quota exhausted");
+      return send({id,result:{stopReason:"end_turn"}});
+    }
     return send({id,error:{code:429,message:"429 quota exhausted"}});
   }
   text(home + " answer");
@@ -269,18 +290,37 @@ test("ACP multi-chunk 5-hour third-party usage limit after tool call swaps for n
   await session.finish();
 });
 
-test("ACP post-tool split prose never triggers diagnostic hold or failover", { timeout: 10000 }, async (t) => {
-  const session = await openSession(t, "post-tool-prose");
-  const response = await session.prompt(7, "second");
-  assert.equal(response.result?.stopReason, "end_turn");
-  const textChunks = session.updates
-    .filter((frame) => frame.params?.update.sessionUpdate === "agent_message_chunk")
-    .map((frame) => frame.params?.update.content?.text ?? "");
-  assert.equal(textChunks.slice(1).join(""), "API usage limit: 100 requests per minute.");
-  assert.equal(session.events.some((entry) => entry.event === "account_error"), false);
-  assert.equal(session.selections.length, 1);
-  await session.finish();
-});
+for (const [scenario, expected] of [
+  ["post-tool-prose", "API usage limit: 100 requests per minute."],
+  ["post-tool-newline-prose", "Reading completed.\nAPI usage limit: 100 requests per minute."],
+] as const) {
+  test("ACP post-tool split prose never triggers diagnostic hold or failover (" + scenario + ")", { timeout: 10000 }, async (t) => {
+    const session = await openSession(t, scenario);
+    const response = await session.prompt(7, "second");
+    assert.equal(response.result?.stopReason, "end_turn");
+    const textChunks = session.updates
+      .filter((frame) => frame.params?.update.sessionUpdate === "agent_message_chunk")
+      .map((frame) => frame.params?.update.content?.text ?? "");
+    assert.equal(textChunks.slice(1).join(""), expected);
+    assert.equal(session.events.some((entry) => entry.event === "account_error"), false);
+    assert.equal(session.selections.length, 1);
+    await session.finish();
+  });
+}
+
+for (const scenario of ["post-tool-newline-executor", "post-tool-newline-executor-single"] as const) {
+  test("ACP post-tool newline executor error swaps for next turn (" + scenario + ")", { timeout: 10000 }, async (t) => {
+    const session = await openSession(t, scenario);
+    const response = await session.prompt(7, "second");
+    assert.equal(response.result?.stopReason, "end_turn");
+    assert.doesNotMatch(JSON.stringify(session.updates), /executor error/i);
+    assert.match(session.updates.at(-1)?.params?.update.content?.text ?? "", /switched/i);
+    assert.equal((await session.prompt(8, "continue")).result?.stopReason, "end_turn");
+    assert.equal(session.updates.at(-1)?.params?.update.content?.text, "beta answer");
+    assert.equal(session.events.some((entry) => entry.event === "account_error"), true);
+    await session.finish();
+  });
+}
 
 test("ACP 3P failover reports bucket 3p and selects a 3P-eligible fallback account", { timeout: 10000 }, async (t) => {
   const session = await openSession(t, "third-party-usage-limit");

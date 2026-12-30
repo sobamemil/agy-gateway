@@ -13,7 +13,7 @@ const directories = [
   ".gemini/config/rules", ".gemini/config/skills", ".gemini/antigravity-cli/skills",
   ".gemini/antigravity-cli/hooks", ".gemini/antigravity-cli/knowledge", ".config/git", ".ssh",
 ];
-const shared = [...directories, ".gitconfig", ".gitignore_global"];
+const shared = [...directories, ".gemini/config/mcp_config.json", ".gitconfig", ".gitignore_global"];
 
 function fixture(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), "gateway-homes-"));
@@ -82,6 +82,17 @@ test("repair fixes dangling, wrong and missing links and mode, leaving real conf
   const inode = lstatSync(join(home, ".ssh")).ino;
   assert.ok(homes.repairIsolatedHome(home, options).ok);
   assert.equal(lstatSync(join(home, ".ssh")).ino, inode);
+  // 0-byte empty placeholder auto-created by agy CLI should be replaced with host symlink on repair.
+  mkdirSync(join(host, ".gemini/config"), { recursive: true });
+  writeFileSync(join(host, ".gemini/config/mcp_config.json"), '{"mcpServers":{}}');
+  writeFileSync(join(home, ".gemini/config/mcp_config.json"), "");
+  assert.ok(!homes.diagnoseIsolatedHome(home, options).ok);
+  assert.ok(homes.repairIsolatedHome(home, options).ok);
+  assert.ok(lstatSync(join(home, ".gemini/config/mcp_config.json")).isSymbolicLink());
+  assert.equal(
+    realpathSync(join(home, ".gemini/config/mcp_config.json")),
+    realpathSync(join(host, ".gemini/config/mcp_config.json")),
+  );
   unlinkSync(join(home, ".gitconfig"));
   writeFileSync(join(home, ".gitconfig"), "local");
   mkdirSync(join(home, "Library"));

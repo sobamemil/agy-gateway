@@ -25,6 +25,7 @@ export const ACCOUNTS_DIRECTORY = "accounts";
 const SHARED_LINK_MAP = [
   { path: ".gemini/config/rules", kind: "dir" },
   { path: ".gemini/config/skills", kind: "dir" },
+  { path: ".gemini/config/mcp_config.json", kind: "file" },
   { path: ".gemini/antigravity-cli/skills", kind: "dir" },
   { path: ".gemini/antigravity-cli/hooks", kind: "dir" },
   { path: ".gemini/antigravity-cli/knowledge", kind: "dir" },
@@ -231,12 +232,20 @@ function inspectLinks(home: string, host: string, repair: boolean, issues: HomeI
     const allowed = safeSource(host, entry);
     const current = lstatIfPresent(destination);
     if (current && !current.isSymbolicLink()) {
-      if (allowed) {
-        issues.push({ path: entry.path, message: "Local content blocks sharing. Inspect manually." });
+      if (allowed && entry.kind === "file" && current.isFile() && current.size === 0) {
+        if (!repair) {
+          issues.push({ path: entry.path, message: "Empty placeholder blocks sharing. Run doctor --fix." });
+          continue;
+        }
+        unlinkSharedLink(destination);
+      } else {
+        if (allowed) {
+          issues.push({ path: entry.path, message: "Local content blocks sharing. Inspect manually." });
+        }
+        continue;
       }
-      continue;
     }
-    if (current) {
+    if (current && current.isSymbolicLink()) {
       if (allowed && readlinkSync(destination) === source) {
         linked.push(source);
         continue;

@@ -9,8 +9,9 @@ import { fileURLToPath } from "node:url";
 import { AcpChild } from "../acp/child.js";
 import {
   appendTurn, classifyAcpTurnFailure, decideFailoverAction, injectHandoffContext, MAX_HANDOFF_CHARS,
-  renderHandoff, rewriteAgentMessageSessionId, rewriteClientMessageSessionId, trackSession, turnEffects,
+  possibleDiagnostic, renderHandoff, rewriteAgentMessageSessionId, rewriteClientMessageSessionId, trackSession, turnEffects,
 } from "../acp/failover-core.js";
+import { classifyAgyError } from "../core/quota.js";
 import { MAX_FAILOVER_HOPS } from "../core/types.js";
 import { createTestHarness, seedAccount } from "./server-harness.js";
 
@@ -59,6 +60,19 @@ input.on("line", line => {
     if (scenario === "executor" || scenario === "tool-end") {
       text("⚠ agent exec");
       text("utor error: 429 quota exhausted token=hidden");
+      return send({id,result:{stopReason:"end_turn"}});
+    }
+    if (scenario === "individual-quota" || scenario === "individual-quota-tool") {
+      if (scenario === "individual-quota-tool") {
+        update({sessionUpdate:"tool_call",toolCallId:"t",title:"edit",kind:"edit"});
+      }
+      text("⚠");
+      text(" Individual");
+      text(" quota reached. Please upgrade your subscription to increase your limits. Resets in 2h22m27s.");
+      return send({id,result:{stopReason:"end_turn"}});
+    }
+    if (scenario === "individual-quota-single") {
+      text("⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h22m27s.");
       return send({id,result:{stopReason:"end_turn"}});
     }
     return send({id,error:{code:429,message:"429 quota exhausted"}});
@@ -156,7 +170,7 @@ async function openSession(t: TestContext, scenario: string) {
   return { trace, prompt, request, updates, harness, finish, send, child, selections, events };
 }
 
-for (const scenario of ["retry", "crash", "executor"]) {
+for (const scenario of ["retry", "crash", "executor", "individual-quota", "individual-quota-single"]) {
   test("ACP transparent pre-tool recovery via " + scenario, { timeout: 10000 }, async (t) => {
     const session = await openSession(t, scenario);
     const reply = await session.prompt(7, "second");
@@ -201,6 +215,73 @@ test("ACP tool output prevents replay and supplies context on the next turn", { 
   assert.deepEqual(prompts.map(call => call.id), [6, 7, 8]);
   assert.match(prompts[2].params.prompt[0].text, /Handoff.*second.*tool.*continue/is);
   await session.finish();
+});
+
+test("ACP multi-chunk individual quota after tool call swaps for next turn without replay", { timeout: 10000 }, async (t) => {
+  const session = await openSession(t, "individual-quota-tool");
+  const response = await session.prompt(7, "second");
+  assert.equal(response.result?.stopReason, "end_turn");
+  assert.doesNotMatch(JSON.stringify(session.updates), /Individual quota reached|⚠/);
+  assert.match(session.updates.at(-1)?.params?.update.content?.text ?? "", /switched/i);
+  assert.equal((await session.prompt(8, "continue")).result?.stopReason, "end_turn");
+  assert.equal(session.updates.at(-1)?.params?.update.content?.text, "beta answer");
+  const prompts = session.trace().filter(call => call.method === "session/prompt");
+  assert.deepEqual(prompts.map(call => call.id), [6, 7, 8]);
+  assert.match(prompts[2].params.prompt[0].text, /Session Handoff.*stopped mid-way/s);
+  await session.finish();
+});
+
+test("quota diagnostic detection handles modifier prefixes and streamed chunks without holding normal prose", () => {
+  const sample = "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h22m27s.";
+  assert.equal(classifyAgyError(sample).kind, "rate_limit");
+  const classified = classifyAcpTurnFailure({ endTurnText: sample });
+  assert.equal(classified?.kind, "rate_limit");
+  assert.ok(classified);
+  assert.equal(decideFailoverAction({
+    classification: classified, sawToolCall: false, emittedOutputToClient: false, hopCount: 0, maxHops: MAX_FAILOVER_HOPS,
+  }), "retry_turn");
+  assert.equal(decideFailoverAction({
+    classification: classified, sawToolCall: true, emittedOutputToClient: true, hopCount: 0, maxHops: MAX_FAILOVER_HOPS,
+  }), "swap_for_next_turn");
+
+  const modifiers = [
+    "individual", "personal", "account", "team", "org", "organization",
+    "workspace", "user", "daily", "weekly", "hourly", "5-hour", "5h", "model", "api",
+  ];
+  for (const modifier of modifiers) {
+    for (const state of ["reached", "exceeded", "exhausted"]) {
+      const text = `⚠ ${modifier} quota ${state}.`;
+      assert.equal(classifyAcpTurnFailure({ endTurnText: text })?.kind, "rate_limit", text);
+      assert.equal(possibleDiagnostic(text), true, text);
+    }
+  }
+
+  for (const prefix of [
+    "⚠",
+    "⚠ Individual",
+    "⚠ Individual ",
+    "⚠ Individual quota",
+    "⚠ Individual quota reached",
+    "Error: Individual",
+    "Error: Individual quota",
+    "5-hour quota",
+  ]) {
+    assert.equal(possibleDiagnostic(prefix), true, prefix);
+  }
+
+  for (const prose of [
+    "I hit the Individual quota reached message yesterday.",
+    "The team quota reached 100% last week.",
+    "Individual plans include priority support.",
+    "Individual pricing starts at $20.",
+    "The answer is 42.",
+    "Here is the plan:",
+    "Sure, let me check.",
+    "I can help with that.",
+  ]) {
+    assert.equal(classifyAcpTurnFailure({ endTurnText: prose }), undefined, prose);
+    assert.equal(possibleDiagnostic(prose), false, prose);
+  }
 });
 
 for (const scenario of ["partial", "tool-end"]) {

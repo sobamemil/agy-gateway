@@ -170,19 +170,45 @@ export function turnEffects(frame: Frame) {
 }
 
 const EXECUTOR = /(?:^|\n)\s*(?:⚠️?\s*)?agent executor error\s*:/iu;
-const QUOTA_ERROR = /^(?:quota[ _-]?(?:exhausted|exceeded|reached)|resource[ _-]?exhausted|too many requests|you(?:'ve| have)? hit your .*limit)\b/iu;
+const QUOTA_MODIFIERS = [
+  "individual", "personal", "account", "team", "org", "organization",
+  "workspace", "user", "daily", "weekly", "hourly", "5-hour", "5hour", "5h", "model", "api",
+] as const;
+const QUOTA_STATES = ["exhausted", "exceeded", "reached"] as const;
+const QUOTA_ERROR = /^(?:(?:(?:individual|personal|account|team|org(?:anization)?|workspace|user|daily|weekly|hourly|5[ _-]?hour|5h|model|api)[ _-]+)?quota[ _-]?(?:exhausted|exceeded|reached)|resource[ _-]?exhausted|too many requests|you(?:'ve| have)? hit your .*limit)\b/iu;
 const LIMIT_ERROR = /^(?:rate[ _-]?limit(?:ed)?|usage limit)(?:[ _-]+(?:exceeded|reached|exhausted|error|hit)\b|\s*[:.!]|\s*$)/iu;
 const STATUS_ERROR = /^429(?:\s*[:.!,]|\s*$|\s+(?:quota|rate|too many|resource|usage|error\b))/iu;
+const DIAGNOSTIC_PREFIXES = [
+  "agent executor error:",
+  "error:",
+  "http:",
+  "resource exhausted",
+  "too many requests",
+  "you've hit your",
+  "you have hit your",
+  "rate limit",
+  "rate limited",
+  "usage limit",
+  "429",
+  ...QUOTA_STATES.map(state => `quota ${state}`),
+  ...QUOTA_MODIFIERS.flatMap(modifier => QUOTA_STATES.map(state => `${modifier} quota ${state}`)),
+].map(entry => entry.replace(/[ _-]+/g, " "));
+
+function stripDiagnosticLead(text: string): string {
+  return text.trimStart().replace(/^⚠️?\s*/u, "").replace(/^(?:error|http)[: ]+/iu, "");
+}
 
 function isDiagnostic(text: string): boolean {
-  const message = text.trimStart().replace(/^⚠️?\s*/u, "").replace(/^(?:error|http)[: ]+/iu, "");
+  const message = stripDiagnosticLead(text);
   return EXECUTOR.test(text) || QUOTA_ERROR.test(message) || LIMIT_ERROR.test(message) || STATUS_ERROR.test(message);
 }
 
 export function possibleDiagnostic(text: string): boolean {
-  const prefix = text.trimStart().replace(/^⚠️?\s*/u, "").toLowerCase();
-  return isDiagnostic(text) || ["agent executor error:", "quota exhausted", "429", "rate limit"]
-    .some(start => start.startsWith(prefix));
+  if (isDiagnostic(text)) {
+    return true;
+  }
+  const prefix = stripDiagnosticLead(text).replace(/[ _-]+/g, " ").toLowerCase();
+  return DIAGNOSTIC_PREFIXES.some(start => start.startsWith(prefix));
 }
 
 export function classifyAcpTurnFailure(input: {

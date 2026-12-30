@@ -99,9 +99,15 @@ test("doctor inspects without writes, fixes safe issues and preserves a real Lib
   assert.ok(!lstatSync(library, { throwIfNoEntry: false }));
   assert.equal(realpathSync(join(homePath, ".gitconfig")), realpathSync(git));
   assert.match((await cli(["doctor"])).stdout, /OK.*alpha/);
-  mkdirSync(library);
-  assert.equal((await cli(["doctor", "--fix"])).code, 1);
-  assert.ok(lstatSync(library).isDirectory());
+  mkdirSync(join(library, "Caches", "Homebrew"), { recursive: true });
+  assert.equal((await cli(["doctor"])).code, 0);
+  assert.equal((await cli(["doctor", "--fix"])).code, 0);
+  const keychains = join(library, "Keychains");
+  mkdirSync(keychains);
+  const blocked = await cli(["doctor", "--fix"]);
+  assert.equal(blocked.code, 1);
+  assert.match(blocked.stdout, /Library\/Keychains/);
+  assert.ok(lstatSync(keychains).isDirectory());
 });
 
 test("auto routing repairs before launch, forwards arguments, loads proxy and releases on failure", async t => {
@@ -144,10 +150,10 @@ test("auto routing repairs before launch, forwards arguments, loads proxy and re
     assert.equal((await cli(["run"], overrides)).code, 1);
     assert.equal(tracker.sessionSnapshot().size, 0);
   }
-  mkdirSync(join(homePath, "Library"));
+  mkdirSync(join(homePath, "Library", "Keychains"), { recursive: true });
   const blocked = await cli(["run"]);
   assert.equal(blocked.code, 1);
-  assert.match(blocked.stderr, /Library/);
+  assert.match(blocked.stderr, /Library\/Keychains/);
   assert.equal(blocked.stdout, "");
   assert.equal(requests.length, 4);
   assert.deepEqual(releases, requests.map(raw => JSON.parse(raw).sessionId));

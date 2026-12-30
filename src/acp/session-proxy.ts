@@ -7,7 +7,8 @@ import {
   rewriteAgentMessageSessionId, rewriteClientMessageSessionId, trackSession, turnEffects,
   type Frame, type SessionState, type Turn,
 } from "./failover-core.js";
-import { createAcpResponseNormalizer, MAX_TRACKED_REQUEST_IDS, parseJsonRecord, pipeNdjsonStream } from "./protocol-normalize.js";
+import { createAcpResponseNormalizer, MAX_TRACKED_REQUEST_IDS, parseJsonRecord } from "./protocol-normalize.js";
+import { isSafeConversationId } from "./selection.js";
 
 export type { ProxyOptions } from "./child.js";
 
@@ -42,6 +43,10 @@ interface Failure {
   readonly response: Frame;
   readonly action: "retry_turn" | "swap_for_next_turn";
 }
+
+type ProxyEvent =
+  | { readonly kind: "failover"; readonly failure: Failure }
+  | { readonly kind: "load"; readonly frame: Frame; readonly line: string };
 
 class Prompt {
   readonly excluded: string[] = [];
@@ -101,17 +106,23 @@ class Prompt {
 class SessionProxy {
   private child!: AcpChild;
   private readonly shutdown = new AbortController();
-  private readonly normalizer = createAcpResponseNormalizer();
+  private readonly normalizer;
   private readonly pending = new Map<unknown, Frame>();
+  private readonly queuedLines: string[] = [];
   private state: SessionState = {};
   private history: readonly Turn[] = [];
   private pendingHandoff = false;
   private turn?: Prompt;
   private input?: Interface;
+  private stdinClosed = false;
+  private loading = false;
   private changing = false;
-  private change = Promise.withResolvers<Failure>();
+  private initWaiter?: PromiseWithResolvers<void>;
+  private change = Promise.withResolvers<ProxyEvent>();
 
-  constructor(private readonly options: ProxyOptions) {}
+  constructor(private readonly options: ProxyOptions) {
+    this.normalizer = createAcpResponseNormalizer({ keepLegacyModels: options.legacyModels });
+  }
 
   async run(): Promise<number> {
     const signals: NodeJS.Signals[] = process.platform === "win32" ? ["SIGINT", "SIGTERM"] :
@@ -127,14 +138,12 @@ class SessionProxy {
     try {
       guardPipe(process.stdout, "stdout");
       this.child = await this.open([], this.shutdown.signal);
-      if (!this.options.failover) {
-        return await this.singleChild();
-      }
       this.input = createInterface({ input: process.stdin, terminal: false });
       this.input.on("line", line => this.clientLine(line));
       this.input.on("error", () => this.child.stop());
       this.input.on("close", () => {
-        if (!this.changing) {
+        this.stdinClosed = true;
+        if (!this.changing && !this.loading && this.queuedLines.length === 0) {
           this.child.process.stdin?.end();
         }
       });
@@ -156,36 +165,18 @@ class SessionProxy {
   }
 
   private open(excluded: readonly string[], signal: AbortSignal): Promise<AcpChild> {
-    return AcpChild.open(this.options, excluded, this.state.currentModel, signal, line => this.agentLine(line));
+    return AcpChild.open(this.options, excluded, this.state.currentModel, signal, (line, child) => this.agentLine(line, child));
   }
 
-  private async singleChild(): Promise<number> {
-    const { stdin, stdout } = this.child.process;
-    const abort = new AbortController();
-    const pipes: Promise<void>[] = [];
-    if (stdin && stdout) {
-      pipes.push(pipeNdjsonStream(process.stdin, stdin, line => {
-        const request = parseJsonRecord(line);
-        if (request?.method === "session/prompt") {
-          this.child.startTurn(request.id);
-        }
-        if (!this.options.legacyModels) {
-          this.normalizer.trackClientLine(line);
-        }
-        return line;
-      }, { signal: abort.signal, endTarget: true }).catch(() => undefined));
-      pipes.push(pipeNdjsonStream(stdout, process.stdout, line => {
-        const response = parseJsonRecord(line);
-        if (response?.id !== undefined && response.method === undefined) {
-          this.child.endTurn(response.id);
-        }
-        return this.options.legacyModels ? line : this.normalizer.normalizeAgentLine(line);
-      }).catch(() => undefined));
+  private shouldResolveSessionLoad(frame: Frame): boolean {
+    const sessionId = record(frame.params).sessionId;
+    if (typeof sessionId !== "string" || !isSafeConversationId(sessionId)) {
+      return false;
     }
-    await this.child.closed;
-    abort.abort();
-    await Promise.all(pipes);
-    return this.child.finish();
+    if (sessionId === this.state.virtualSessionId && this.state.activeChildSessionId !== undefined) {
+      return false;
+    }
+    return true;
   }
 
   private clientLine(line: string): void {
@@ -193,6 +184,10 @@ class SessionProxy {
     const sessionId = record(frame?.params).sessionId;
     if (frame?.method === "session/cancel" && this.turn && sessionId === record(this.turn.request.params).sessionId) {
       this.turn.cancel.abort();
+    }
+    if (this.loading) {
+      this.queuedLines.push(line);
+      return;
     }
     if (this.changing) {
       if (frame?.id !== undefined && frame.method) {
@@ -204,6 +199,15 @@ class SessionProxy {
       this.child.send(line);
       return;
     }
+    if (frame.method === "session/load" && this.shouldResolveSessionLoad(frame)) {
+      this.loading = true;
+      this.change.resolve({ kind: "load", frame, line });
+      return;
+    }
+    this.dispatchClientFrame(frame, line);
+  }
+
+  private dispatchClientFrame(frame: Frame, line: string): void {
     this.normalizer.trackClientLine(line);
     if (typeof frame.method === "string" && TRACKED_METHODS.has(frame.method) && frame.id !== undefined) {
       if (this.pending.size >= MAX_TRACKED_REQUEST_IDS) {
@@ -236,8 +240,35 @@ class SessionProxy {
     this.child.send(JSON.stringify(rewriteClientMessageSessionId(request, this.state)));
   }
 
-  private agentLine(raw: string): void {
-    if (this.changing) {
+  private hasPendingInitialize(): boolean {
+    for (const frame of this.pending.values()) {
+      if (frame.method === "initialize") {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private async waitForPendingInitialize(): Promise<void> {
+    if (!this.hasPendingInitialize()) {
+      return;
+    }
+    const waiter = Promise.withResolvers<void>();
+    this.initWaiter = waiter;
+    const onAbort = () => waiter.resolve();
+    this.shutdown.signal.addEventListener("abort", onAbort, { once: true });
+    try {
+      await Promise.race([waiter.promise, this.child.closed]);
+    } finally {
+      this.shutdown.signal.removeEventListener("abort", onAbort);
+      if (this.initWaiter === waiter) {
+        this.initWaiter = undefined;
+      }
+    }
+  }
+
+  private agentLine(raw: string, source: AcpChild): void {
+    if (source !== this.child || this.changing) {
       return;
     }
     const line = this.normalizer.normalizeAgentLine(raw);
@@ -257,6 +288,10 @@ class SessionProxy {
         }
         this.state = next;
       }
+      if (pending.method === "initialize" && !this.hasPendingInitialize()) {
+        this.initWaiter?.resolve();
+        this.initWaiter = undefined;
+      }
     }
     const mapped = rewriteAgentMessageSessionId(frame, this.state);
     const output = mapped === frame ? line : JSON.stringify(mapped);
@@ -266,6 +301,11 @@ class SessionProxy {
     const turn = this.turn;
     if (turn && mapped.method === undefined && mapped.id === turn.request.id) {
       this.child.endTurn(mapped.id);
+      if (!this.options.failover) {
+        this.turn = undefined;
+        forward(output, this.child.process.stdout ?? undefined);
+        return;
+      }
       const result = record(mapped.result);
       const text = typeof result.text === "string" && result.text ? result.text : turn.diagnostic;
       const failure = classifyAcpTurnFailure({
@@ -282,14 +322,14 @@ class SessionProxy {
         this.history = appendTurn(this.history, turn.summary(false));
       }
       this.turn = undefined;
-    } else if (turn && !turn.observe(mapped, output)) {
+    } else if (turn && this.options.failover && !turn.observe(mapped, output)) {
       return;
     }
     forward(output, this.child.process.stdout ?? undefined);
   }
 
   private handleFailure(turn: Prompt, classification: AgyErrorClassification, response: Frame): boolean {
-    if (turn.cancel.signal.aborted || this.shutdown.signal.aborted) {
+    if (!this.options.failover || this.loading || turn.cancel.signal.aborted || this.shutdown.signal.aborted) {
       return false;
     }
     const action = decideFailoverAction({ classification, sawToolCall: turn.sawToolCall,
@@ -304,8 +344,95 @@ class SessionProxy {
     }
     this.pending.clear();
     this.changing = true;
-    this.change.resolve({ classification, response, action });
+    this.change.resolve({ kind: "failover", failure: { classification, response, action } });
     return true;
+  }
+
+  private async activateLoadedChild(newChild: AcpChild, frame: Frame, line: string): Promise<void> {
+    if (this.turn) {
+      newChild.stop();
+      await newChild.finish(true);
+      if (frame.id !== undefined) {
+        forward(JSON.stringify(replyError(frame.id, "Cannot switch accounts for session/load while a prompt is running.")));
+      }
+      return;
+    }
+    try {
+      if (this.state.initializeParams !== undefined) {
+        await newChild.initializeOnly(this.state.initializeParams, this.shutdown.signal);
+      }
+      this.shutdown.signal.throwIfAborted();
+    } catch (error) {
+      newChild.stop();
+      await newChild.finish(true);
+      if (!this.shutdown.signal.aborted && frame.id !== undefined) {
+        forward(JSON.stringify(replyError(frame.id, "Account switch for session/load failed. " + redactedErrorMessage(error))));
+      }
+      return;
+    }
+    const oldChild = this.child;
+    this.changing = true;
+    for (const id of this.pending.keys()) {
+      forward(JSON.stringify(replyError(id, "Request interrupted by account switch.")));
+    }
+    this.pending.clear();
+    this.child = newChild;
+    this.state = this.state.initializeParams ? { initializeParams: this.state.initializeParams } : {};
+    this.history = [];
+    this.pendingHandoff = false;
+    oldChild.stop();
+    await oldChild.finish(true);
+    this.changing = false;
+    this.dispatchClientFrame(frame, line);
+  }
+
+  private async handleSessionLoad(frame: Frame, line: string): Promise<void> {
+    try {
+      await this.waitForPendingInitialize();
+      if (this.shutdown.signal.aborted || this.child.process.exitCode !== null || this.child.process.signalCode !== null) {
+        return;
+      }
+      let resolved;
+      try {
+        resolved = await AcpChild.openForSessionLoad(
+          this.options,
+          String(record(frame.params).sessionId),
+          this.child.accountId,
+          this.state.currentModel,
+          this.shutdown.signal,
+          (raw, child) => this.agentLine(raw, child),
+        );
+      } catch (error) {
+        if (!this.shutdown.signal.aborted && frame.id !== undefined) {
+          forward(JSON.stringify(replyError(frame.id, "Failed to route session/load. " + redactedErrorMessage(error))));
+        }
+        return;
+      }
+      if (resolved.kind === "current") {
+        this.dispatchClientFrame(frame, line);
+      } else if (resolved.kind === "rejected") {
+        if (frame.id !== undefined) {
+          forward(JSON.stringify(replyError(frame.id, resolved.detail)));
+        }
+      } else {
+        await this.activateLoadedChild(resolved.child, frame, line);
+      }
+    } finally {
+      this.changing = false;
+      this.change = Promise.withResolvers<ProxyEvent>();
+      this.loading = false;
+      if (!this.shutdown.signal.aborted) {
+        while (this.queuedLines.length > 0 && !this.loading && !this.changing) {
+          const next = this.queuedLines.shift();
+          if (next !== undefined) {
+            this.clientLine(next);
+          }
+        }
+        if (this.stdinClosed && !this.loading && !this.changing && this.queuedLines.length === 0) {
+          this.child.process.stdin?.end();
+        }
+      }
+    }
   }
 
   private async proxyTurns(): Promise<number> {
@@ -314,7 +441,7 @@ class SessionProxy {
       const turn = this.turn;
       if (typeof outcome === "number") {
         this.child.endTurn();
-        if (turn && this.state.virtualSessionId && !this.shutdown.signal.aborted) {
+        if (this.options.failover && turn && this.state.virtualSessionId && !this.shutdown.signal.aborted) {
           const failure = classifyAcpTurnFailure({ stderr: this.child.stderr(), exitCode: outcome });
           const response = replyError(turn.request.id, failure?.summary ?? "Agent exited during prompt.");
           if (failure && this.handleFailure(turn, failure, response)) {
@@ -324,7 +451,11 @@ class SessionProxy {
         }
         return this.child.finish();
       }
-      if (!turn || !await this.switchAccount(turn, outcome)) {
+      if (outcome.kind === "load") {
+        await this.handleSessionLoad(outcome.frame, outcome.line);
+        continue;
+      }
+      if (!turn || !await this.switchAccount(turn, outcome.failure)) {
         if (turn?.cancel.signal.aborted) {
           return 0;
         }
@@ -354,7 +485,7 @@ class SessionProxy {
       return false;
     }
     this.changing = false;
-    this.change = Promise.withResolvers<Failure>();
+    this.change = Promise.withResolvers<ProxyEvent>();
     this.pendingHandoff = true;
     if (failure.action === "retry_turn") {
       turn.held = [];
@@ -366,7 +497,7 @@ class SessionProxy {
       this.turn = undefined;
       this.notifySwitch(failure);
     }
-    if (process.stdin.readableEnded) {
+    if (this.stdinClosed) {
       this.child.process.stdin?.end();
     }
     return true;

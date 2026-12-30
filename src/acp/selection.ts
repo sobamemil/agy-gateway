@@ -1,3 +1,13 @@
+const SAFE_CONVERSATION_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/u;
+
+/** Strict single-segment check so conversation IDs cannot traverse outside account homes. */
+export function isSafeConversationId(value: string): boolean {
+  if (!SAFE_CONVERSATION_ID_PATTERN.test(value)) {
+    return false;
+  }
+  return value !== "." && value !== ".." && !value.includes("..");
+}
+
 export interface SelectedAccount {
   readonly id: string;
   readonly alias: string;
@@ -14,6 +24,7 @@ export type AcpSelection =
       readonly reason: string;
       readonly reserved?: boolean;
       readonly sessionId?: string;
+      readonly alreadySelected?: boolean;
     }
   | { readonly ok: false; readonly reason: string; readonly retryAfterMs: number | null; readonly detail: string };
 
@@ -72,12 +83,14 @@ export function acpSelectionFromPayload(payload: unknown): AcpSelection | null {
       return null;
     }
     const reserved = payload.reserved === true;
+    const alreadySelected = payload.alreadySelected === true;
     const sessionId = typeof payload.sessionId === "string" && payload.sessionId.length > 0 ? payload.sessionId : undefined;
     return {
       ok: true,
       account,
       reason: typeof payload.reason === "string" ? payload.reason : "selected",
       ...(reserved ? { reserved } : {}),
+      ...(alreadySelected ? { alreadySelected } : {}),
       ...(sessionId === undefined ? {} : { sessionId }),
     };
   }

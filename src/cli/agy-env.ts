@@ -103,6 +103,8 @@ export function buildIsolatedEnv(
   for (const [key, relativeDirectory] of Object.entries(XDG_HOME_DIRECTORIES)) {
     env[key] = join(account.homePath, relativeDirectory);
   }
+  const cacheHome = join(account.homePath, XDG_HOME_DIRECTORIES.XDG_CACHE_HOME);
+  env.HOMEBREW_CACHE = join(cacheHome, "homebrew");
   if (account.proxyUrl !== null && account.proxyUrl.length > 0) {
     if (account.proxyUrl.includes("[REDACTED]")) {
       throw new Error("Refusing to launch agy with a redacted proxy URL.");

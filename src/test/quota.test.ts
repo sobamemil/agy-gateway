@@ -268,4 +268,6 @@ test("redacts proxy userinfo and 4/1 or 1// OAuth codes, and classifies tail mar
   assert.equal(tailTos.kind, "tos_violation");
 
   assert.equal(classifyAgyError("error code: 429 Too Many Requests", 1).kind, "rate_limit");
+  assert.equal(classifyAgyError("⚠ 5-hour third-party usage_limit_reached.", 1).kind, "rate_limit");
+  assert.equal(classifyAgyError("⚠ 5-hour third-party usage-limit-reached.", 1).kind, "rate_limit");
 });

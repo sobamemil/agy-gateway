@@ -7,6 +7,7 @@ import {
   linkSync,
   lstatSync,
   mkdirSync,
+  opendirSync,
   readlinkSync,
   realpathSync,
   symlinkSync,
@@ -46,6 +47,7 @@ export interface IsolatedHomeOptions {
   readonly mode?: "host" | "isolated";
   readonly accountsRoot?: string;
   readonly hostHome?: string;
+  readonly maxLibraryEntries?: number;
 }
 
 export type PathValidation =
@@ -316,19 +318,140 @@ function inspectTokenStorage(home: string, repair: boolean, issues: HomeIssue[])
   migrateLegacyFallbackToken(source, destination);
 }
 
+const MAX_LIBRARY_SCAN_DEPTH = 8;
+const MAX_LIBRARY_SCAN_ENTRIES = 10_000;
+const CACHE_DIRECTORIES = [".cache", ".cache/homebrew"] as const;
+
+function isSymlinkInsideHome(linkPath: string, realHome: string): boolean {
+  try {
+    const resolved = realpathSync.native(linkPath);
+    return validateIsolatedHomePath(realHome, resolved).ok;
+  } catch {
+    return false;
+  }
+}
+
+function inspectCacheDirectories(target: string, repair: boolean, issues: HomeIssue[]): void {
+  for (const rel of CACHE_DIRECTORIES) {
+    const path = join(target, ...rel.split("/"));
+    const entry = lstatIfPresent(path);
+    if (!entry) {
+      return;
+    }
+    if (entry.isSymbolicLink()) {
+      if (repair) {
+        unlinkSharedLink(path);
+      } else {
+        issues.push({ path: rel, message: "Unsafe symlink. Run doctor --fix." });
+      }
+      return;
+    }
+    if (!entry.isDirectory()) {
+      issues.push({ path: rel, message: "Inspect and move this path manually." });
+      return;
+    }
+  }
+}
+
+function inspectLibrary(target: string, repair: boolean, issues: HomeIssue[], maxEntries: number): void {
+  const library = join(target, "Library");
+  const entry = lstatIfPresent(library);
+  if (!entry) {
+    return;
+  }
+  if (entry.isSymbolicLink()) {
+    if (repair) {
+      unlinkSharedLink(library);
+    } else {
+      issues.push({ path: "Library", message: "Unsafe symlink. Run doctor --fix." });
+    }
+    return;
+  }
+  if (!entry.isDirectory()) {
+    issues.push({ path: "Library", message: "Inspect and move this path manually." });
+    return;
+  }
+  let realHome: string;
+  try {
+    realHome = realpathSync.native(target);
+  } catch {
+    issues.push({ path: "Library", message: "Inspect and move this path manually." });
+    return;
+  }
+  const unsafeLinks: Array<{ readonly path: string; readonly rel: string }> = [];
+  const stack: Array<{ readonly dir: string; readonly rel: string; readonly depth: number }> = [
+    { dir: library, rel: "Library", depth: 0 },
+  ];
+  let scannedEntries = 0;
+  while (stack.length > 0) {
+    const current = stack.pop()!;
+    let dir;
+    try {
+      dir = opendirSync(current.dir);
+    } catch {
+      issues.push({ path: current.rel, message: "Inspect and move this path manually." });
+      continue;
+    }
+    try {
+      for (let dirent = dir.readSync(); dirent !== null; dirent = dir.readSync()) {
+        scannedEntries += 1;
+        if (scannedEntries > maxEntries) {
+          issues.push({ path: current.rel, message: "Inspect and move this path manually." });
+          stack.length = 0;
+          break;
+        }
+        const name = dirent.name;
+        const childPath = join(current.dir, name);
+        const childRel = `${current.rel}/${name}`;
+        const child = lstatIfPresent(childPath);
+        if (!child) {
+          continue;
+        }
+        const isKeychains = current.depth === 0 && name.toLowerCase() === "keychains";
+        if (child.isSymbolicLink()) {
+          if (isKeychains || !isSymlinkInsideHome(childPath, realHome)) {
+            unsafeLinks.push({ path: childPath, rel: childRel });
+          }
+          continue;
+        }
+        if (isKeychains) {
+          issues.push({ path: childRel, message: "Inspect and move this path manually." });
+          continue;
+        }
+        if (child.isDirectory()) {
+          if (current.depth < MAX_LIBRARY_SCAN_DEPTH) {
+            stack.push({ dir: childPath, rel: childRel, depth: current.depth + 1 });
+          } else {
+            issues.push({ path: childRel, message: "Inspect and move this path manually." });
+          }
+        }
+      }
+    } catch {
+      issues.push({ path: current.rel, message: "Inspect and move this path manually." });
+    } finally {
+      dir.closeSync();
+    }
+  }
+  for (const link of unsafeLinks) {
+    if (repair) {
+      unlinkSharedLink(link.path);
+    } else {
+      issues.push({ path: link.rel, message: "Unsafe symlink. Run doctor --fix." });
+    }
+  }
+}
+
+function isProtectedPath(path: string): boolean {
+  return path === "Library" || path.startsWith("Library/") || path === ".cache" || path === ".cache/homebrew";
+}
+
 function inspectHome(homePath: string, options: IsolatedHomeOptions, repair: boolean) {
   const issues: HomeIssue[] = [];
   const { realRoot, relativePath, target, hostHome } = resolveIsolatedTarget(homePath, options, repair);
   inspectDirectories(realRoot, relativePath, repair, issues);
-  const library = join(target, "Library");
-  const entry = lstatIfPresent(library);
-  if (entry?.isSymbolicLink() && repair) {
-    unlinkSharedLink(library);
-  } else if (entry) {
-    const message = entry.isSymbolicLink() ? "Unsafe symlink. Run doctor --fix." : "Inspect and move this path manually.";
-    issues.push({ path: "Library", message });
-  }
   const linkedSources = inspectLinks(target, hostHome, repair, issues);
+  inspectCacheDirectories(target, repair, issues);
+  inspectLibrary(target, repair, issues, options.maxLibraryEntries ?? MAX_LIBRARY_SCAN_ENTRIES);
   inspectTokenStorage(target, repair, issues);
   return { homePath: target, linkedSources, issues };
 }
@@ -345,9 +468,9 @@ export function diagnoseIsolatedHome(homePath: string, options: IsolatedHomeOpti
 export function repairIsolatedHome(homePath: string, options: IsolatedHomeOptions = {}): PrepareHomeResult {
   try {
     const result = inspectHome(homePath, options, true);
-    const leak = result.issues.find(issue => issue.path === "Library");
+    const leak = result.issues.find(issue => isProtectedPath(issue.path));
     if (leak) {
-      return { ok: false, error: `Library: ${leak.message}` };
+      return { ok: false, error: `${leak.path}: ${leak.message}` };
     }
     return { ok: true, homePath: result.homePath, linkedSources: result.linkedSources };
   } catch (error) {

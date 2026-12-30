@@ -9,8 +9,9 @@ import { fileURLToPath } from "node:url";
 import { AcpChild } from "../acp/child.js";
 import {
   appendTurn, classifyAcpTurnFailure, decideFailoverAction, injectHandoffContext, MAX_HANDOFF_CHARS,
-  renderHandoff, rewriteAgentMessageSessionId, rewriteClientMessageSessionId, trackSession, turnEffects,
+  possibleDiagnostic, renderHandoff, rewriteAgentMessageSessionId, rewriteClientMessageSessionId, trackSession, turnEffects,
 } from "../acp/failover-core.js";
+import { classifyAgyError } from "../core/quota.js";
 import { MAX_FAILOVER_HOPS } from "../core/types.js";
 import { createTestHarness, seedAccount } from "./server-harness.js";
 
@@ -61,6 +62,61 @@ input.on("line", line => {
       text("utor error: 429 quota exhausted token=hidden");
       return send({id,result:{stopReason:"end_turn"}});
     }
+    if (scenario === "individual-quota" || scenario === "individual-quota-tool") {
+      if (scenario === "individual-quota-tool") {
+        update({sessionUpdate:"tool_call",toolCallId:"t",title:"edit",kind:"edit"});
+      }
+      text("⚠");
+      text(" Individual");
+      text(" quota reached. Please upgrade your subscription to increase your limits. Resets in 2h22m27s.");
+      return send({id,result:{stopReason:"end_turn"}});
+    }
+    if (scenario === "individual-quota-single") {
+      text("⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h22m27s.");
+      return send({id,result:{stopReason:"end_turn"}});
+    }
+    if (scenario === "third-party-usage-limit" || scenario === "third-party-usage-limit-tool") {
+      if (scenario === "third-party-usage-limit-tool") {
+        update({sessionUpdate:"tool_call",toolCallId:"t",title:"edit",kind:"edit"});
+      }
+      text("⚠");
+      text(" 5-hour");
+      text(" third-party");
+      text(" usage limit reached. Switch to Gemini models or wait for your limit to reset. Resets in 2h16m55s.");
+      return send({id,result:{stopReason:"end_turn"}});
+    }
+    if (scenario === "third-party-usage-limit-single") {
+      text("⚠ 5-hour third-party usage limit reached. Switch to Gemini models or wait for your limit to reset. Resets in 2h16m55s.");
+      return send({id,result:{stopReason:"end_turn"}});
+    }
+    if (scenario === "post-tool-prose") {
+      update({sessionUpdate:"tool_call",toolCallId:"t",title:"read",kind:"read"});
+      text("API");
+      text(" usage");
+      text(" limit: 100 requests per minute.");
+      return send({id,result:{stopReason:"end_turn"}});
+    }
+    if (scenario === "post-tool-newline-prose") {
+      update({sessionUpdate:"tool_call",toolCallId:"t",title:"read",kind:"read"});
+      text("Reading completed.\\n");
+      text("API");
+      text(" usage");
+      text(" limit: 100 requests per minute.");
+      return send({id,result:{stopReason:"end_turn"}});
+    }
+    if (scenario === "post-tool-newline-executor") {
+      update({sessionUpdate:"tool_call",toolCallId:"t",title:"read",kind:"read"});
+      text("Reading completed.\\n");
+      text("Agent ");
+      text("executor error: 429 quota exhausted");
+      return send({id,result:{stopReason:"end_turn"}});
+    }
+    if (scenario === "post-tool-newline-executor-single") {
+      update({sessionUpdate:"tool_call",toolCallId:"t",title:"read",kind:"read"});
+      text("Reading completed.\\n");
+      text("Agent executor error: 429 quota exhausted");
+      return send({id,result:{stopReason:"end_turn"}});
+    }
     return send({id,error:{code:429,message:"429 quota exhausted"}});
   }
   text(home + " answer");
@@ -92,7 +148,7 @@ async function openSession(t: TestContext, scenario: string) {
     seedAccount(harness, "omega");
   }
   const selections: Array<{ model?: string; excludeAccountIds?: string[] }> = [];
-  const events: Array<{ event: string; sessionId: string; accountId: string }> = [];
+  const events: Array<{ event: string; sessionId: string; accountId: string; bucket?: string; errorKind?: string }> = [];
   harness.gateway.server.on("request", request => {
     const target = request.url === "/api/events/acp" ? events : selections;
     if (request.url === "/api/events/acp" || request.url === "/api/router/select") {
@@ -156,7 +212,10 @@ async function openSession(t: TestContext, scenario: string) {
   return { trace, prompt, request, updates, harness, finish, send, child, selections, events };
 }
 
-for (const scenario of ["retry", "crash", "executor"]) {
+for (const scenario of [
+  "retry", "crash", "executor", "individual-quota", "individual-quota-single",
+  "third-party-usage-limit", "third-party-usage-limit-single",
+]) {
   test("ACP transparent pre-tool recovery via " + scenario, { timeout: 10000 }, async (t) => {
     const session = await openSession(t, scenario);
     const reply = await session.prompt(7, "second");
@@ -201,6 +260,205 @@ test("ACP tool output prevents replay and supplies context on the next turn", { 
   assert.deepEqual(prompts.map(call => call.id), [6, 7, 8]);
   assert.match(prompts[2].params.prompt[0].text, /Handoff.*second.*tool.*continue/is);
   await session.finish();
+});
+
+test("ACP multi-chunk individual quota after tool call swaps for next turn without replay", { timeout: 10000 }, async (t) => {
+  const session = await openSession(t, "individual-quota-tool");
+  const response = await session.prompt(7, "second");
+  assert.equal(response.result?.stopReason, "end_turn");
+  assert.doesNotMatch(JSON.stringify(session.updates), /Individual quota reached|⚠/);
+  assert.match(session.updates.at(-1)?.params?.update.content?.text ?? "", /switched/i);
+  assert.equal((await session.prompt(8, "continue")).result?.stopReason, "end_turn");
+  assert.equal(session.updates.at(-1)?.params?.update.content?.text, "beta answer");
+  const prompts = session.trace().filter(call => call.method === "session/prompt");
+  assert.deepEqual(prompts.map(call => call.id), [6, 7, 8]);
+  assert.match(prompts[2].params.prompt[0].text, /Session Handoff.*stopped mid-way/s);
+  await session.finish();
+});
+
+test("ACP multi-chunk 5-hour third-party usage limit after tool call swaps for next turn without leak", { timeout: 10000 }, async (t) => {
+  const session = await openSession(t, "third-party-usage-limit-tool");
+  const response = await session.prompt(7, "second");
+  assert.equal(response.result?.stopReason, "end_turn");
+  assert.doesNotMatch(JSON.stringify(session.updates), /third-party usage limit|5-hour|⚠/);
+  assert.match(session.updates.at(-1)?.params?.update.content?.text ?? "", /switched/i);
+  assert.equal((await session.prompt(8, "continue")).result?.stopReason, "end_turn");
+  assert.equal(session.updates.at(-1)?.params?.update.content?.text, "beta answer");
+  const prompts = session.trace().filter(call => call.method === "session/prompt");
+  assert.deepEqual(prompts.map(call => call.id), [6, 7, 8]);
+  assert.match(prompts[2].params.prompt[0].text, /Session Handoff.*stopped mid-way/s);
+  await session.finish();
+});
+
+for (const [scenario, expected] of [
+  ["post-tool-prose", "API usage limit: 100 requests per minute."],
+  ["post-tool-newline-prose", "Reading completed.\nAPI usage limit: 100 requests per minute."],
+] as const) {
+  test("ACP post-tool split prose never triggers diagnostic hold or failover (" + scenario + ")", { timeout: 10000 }, async (t) => {
+    const session = await openSession(t, scenario);
+    const response = await session.prompt(7, "second");
+    assert.equal(response.result?.stopReason, "end_turn");
+    const textChunks = session.updates
+      .filter((frame) => frame.params?.update.sessionUpdate === "agent_message_chunk")
+      .map((frame) => frame.params?.update.content?.text ?? "");
+    assert.equal(textChunks.slice(1).join(""), expected);
+    assert.equal(session.events.some((entry) => entry.event === "account_error"), false);
+    assert.equal(session.selections.length, 1);
+    await session.finish();
+  });
+}
+
+for (const scenario of ["post-tool-newline-executor", "post-tool-newline-executor-single"] as const) {
+  test("ACP post-tool newline executor error swaps for next turn (" + scenario + ")", { timeout: 10000 }, async (t) => {
+    const session = await openSession(t, scenario);
+    const response = await session.prompt(7, "second");
+    assert.equal(response.result?.stopReason, "end_turn");
+    assert.doesNotMatch(JSON.stringify(session.updates), /executor error/i);
+    assert.match(session.updates.at(-1)?.params?.update.content?.text ?? "", /switched/i);
+    assert.equal((await session.prompt(8, "continue")).result?.stopReason, "end_turn");
+    assert.equal(session.updates.at(-1)?.params?.update.content?.text, "beta answer");
+    assert.equal(session.events.some((entry) => entry.event === "account_error"), true);
+    await session.finish();
+  });
+}
+
+test("ACP 3P failover reports bucket 3p and selects a 3P-eligible fallback account", { timeout: 10000 }, async (t) => {
+  const session = await openSession(t, "third-party-usage-limit");
+  const store = session.harness.gateway.context.store;
+  const gamma = seedAccount(session.harness, "gamma");
+  const beta = store.getAccount("acc-beta");
+  assert.ok(beta?.quota && gamma.account.quota);
+  const futureReset = new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString();
+  store.updateAccount("acc-beta", {
+    quota: {
+      ...beta.quota,
+      thirdParty5h: { remainingPct: 0, resetAt: futureReset, disabled: false },
+      thirdPartyWeekly: { remainingPct: 0, resetAt: futureReset, disabled: false },
+    },
+  });
+  store.updateAccount("acc-gamma", {
+    quota: {
+      ...gamma.account.quota,
+      thirdParty5h: { remainingPct: 80, resetAt: futureReset, disabled: false },
+      thirdPartyWeekly: { remainingPct: 80, resetAt: futureReset, disabled: false },
+    },
+  });
+  await session.request(30, "session/set_config_option", { sessionId: virtual, configId: "model", value: "claude-sonnet-5-5" });
+  const reply = await session.prompt(7, "second 3p");
+  assert.equal(reply.result?.stopReason, "end_turn");
+  assert.equal(session.updates.at(-1)?.params?.update.content?.text, "gamma answer");
+  const accountError = session.events.find((entry) => entry.event === "account_error");
+  assert.ok(accountError);
+  assert.equal(accountError.accountId, "acc-alpha");
+  assert.equal(accountError.bucket, "3p");
+  assert.equal(accountError.errorKind, "rate_limit");
+  await session.finish();
+});
+
+test("quota diagnostic detection handles modifier prefixes and streamed chunks without holding normal prose", () => {
+  const sample = "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h22m27s.";
+  assert.equal(classifyAgyError(sample).kind, "rate_limit");
+  const classified = classifyAcpTurnFailure({ endTurnText: sample });
+  assert.equal(classified?.kind, "rate_limit");
+  assert.ok(classified);
+  assert.equal(decideFailoverAction({
+    classification: classified, sawToolCall: false, emittedOutputToClient: false, hopCount: 0, maxHops: MAX_FAILOVER_HOPS,
+  }), "retry_turn");
+  assert.equal(decideFailoverAction({
+    classification: classified, sawToolCall: true, emittedOutputToClient: true, hopCount: 0, maxHops: MAX_FAILOVER_HOPS,
+  }), "swap_for_next_turn");
+
+  const modifiers = [
+    "individual", "personal", "account", "team", "org", "organization",
+    "workspace", "user", "daily", "weekly", "hourly", "5-hour", "5h", "model", "api",
+  ];
+  for (const modifier of modifiers) {
+    for (const state of ["reached", "exceeded", "exhausted"]) {
+      const text = `⚠ ${modifier} quota ${state}.`;
+      assert.equal(classifyAcpTurnFailure({ endTurnText: text })?.kind, "rate_limit", text);
+      assert.equal(possibleDiagnostic(text), true, text);
+    }
+  }
+
+  for (const compound of [
+    "⚠ 5-hour third-party usage limit reached. Switch to Gemini models or wait for your limit to reset. Resets in 2h16m55s.",
+    "⚠ 5-hour third-party usage_limit_reached.",
+    "⚠ Weekly third-party usage limit reached.",
+    "⚠ 5-hour Gemini usage limit reached.",
+    "⚠ 5-hour third-party usage limit exceeded.",
+    "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h22m27s.",
+    "⚠ organization third-party quota exhausted.",
+    "⚠ 3p usage limit hit.",
+    "⚠ Usage limit.",
+    "⚠ Usage limit",
+    "Usage limit.",
+  ]) {
+    assert.equal(classifyAgyError(compound).kind, "rate_limit", compound);
+    assert.equal(classifyAcpTurnFailure({ endTurnText: compound })?.kind, "rate_limit", compound);
+    assert.equal(possibleDiagnostic(compound), true, compound);
+  }
+
+  for (const phrase of [
+    "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h22m27s.",
+    "⚠ 5-hour third-party usage limit reached. Switch to Gemini models or wait for your limit to reset. Resets in 2h16m55s.",
+    "⚠ 5-hour third-party usage_limit_reached.",
+    "⚠ Usage limit.",
+    "⚠ Usage limit",
+    "Usage limit.",
+    "HTTP 429 Too Many Requests",
+    "Rate limit exceeded",
+    "RateLimit exceeded",
+    "RateLimited.",
+    "You hit your weekly limit",
+    "You've hit your usage limit",
+    "You have hit your weekly limit",
+    "QuotaExceeded",
+    "ResourceExhausted",
+    "Agent executor error: boom",
+  ]) {
+    for (let k = 1; k <= phrase.length; k += 1) {
+      const slice = phrase.slice(0, k);
+      assert.equal(possibleDiagnostic(slice), true, `slice(${k})=${JSON.stringify(slice)} of ${JSON.stringify(phrase)}`);
+    }
+  }
+
+  for (const prose of [
+    "I hit the Individual quota reached message yesterday.",
+    "Team quota reached 100% last week.",
+    "The team quota reached 100% last week.",
+    "I hit the 5-hour third-party usage limit reached error.",
+    "API usage limit: 100 requests per minute.",
+    "API usage limit: see the terms of service for details.",
+    "API usage limit error handling should distinguish VALIDATION_REQUIRED from 429.",
+    "5-hour sleep is recommended for recovery.",
+    "Third-party libraries should be audited.",
+    "Gemini can explain how this works.",
+    "Individual plans include priority support.",
+    "Individual pricing starts at $20.",
+    "The answer is 42.",
+    "Here is the plan:",
+    "Sure, let me check.",
+    "I can help with that.",
+  ]) {
+    assert.equal(classifyAcpTurnFailure({ endTurnText: prose }), undefined, prose);
+    assert.equal(possibleDiagnostic(prose), false, prose);
+  }
+  assert.equal(
+    classifyAcpTurnFailure({ endTurnText: "Rate limit exceeded; see the terms of service for details." }),
+    undefined,
+  );
+  assert.equal(
+    classifyAcpTurnFailure({ endTurnText: "Rate limit exceeded; VALIDATION_REQUIRED is handled separately." }),
+    undefined,
+  );
+  assert.equal(
+    classifyAcpTurnFailure({ endTurnText: "⚠ API usage limit error handling should distinguish VALIDATION_REQUIRED from 429." }),
+    undefined,
+  );
+  assert.equal(
+    classifyAcpTurnFailure({ endTurnText: "⚠ Agent executor error: terms of service violation" })?.kind,
+    "tos_violation",
+  );
 });
 
 for (const scenario of ["partial", "tool-end"]) {

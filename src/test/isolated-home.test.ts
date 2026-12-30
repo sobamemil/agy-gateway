@@ -95,11 +95,201 @@ test("repair fixes dangling, wrong and missing links and mode, leaving real conf
   );
   unlinkSync(join(home, ".gitconfig"));
   writeFileSync(join(home, ".gitconfig"), "local");
-  mkdirSync(join(home, "Library"));
-  homes.repairIsolatedHome(home, options);
+  writeFileSync(join(home, "Library"), "not-a-directory");
+  assert.ok(!homes.repairIsolatedHome(home, options).ok);
   assert.ok(!homes.diagnoseIsolatedHome(home, options).ok);
-  assert.ok(lstatSync(join(home, "Library")).isDirectory());
+  assert.equal(readFileSync(join(home, "Library"), "utf8"), "not-a-directory");
   assert.equal(readFileSync(join(home, ".gitconfig"), "utf8"), "local");
+});
+
+test("real local Library caches are allowed while Library/Keychains and escaping symlinks stay blocked", t => {
+  const { root, home, options } = fixture(t);
+  const host = options.hostHome;
+  assert.ok(homes.prepareIsolatedHome(home, options).ok);
+
+  // Real Library/Caches/Homebrew with nested files and an internal relative symlink is allowed.
+  const brewDownloads = join(home, "Library", "Caches", "Homebrew", "downloads");
+  mkdirSync(brewDownloads, { recursive: true });
+  writeFileSync(join(brewDownloads, "abc--pkg.tar.gz"), "bottle");
+  symlinkSync("downloads/abc--pkg.tar.gz", join(home, "Library", "Caches", "Homebrew", "pkg--1.0"));
+  assert.ok(homes.diagnoseIsolatedHome(home, options).ok);
+  assert.ok(homes.repairIsolatedHome(home, options).ok);
+  assert.equal(homes.homeForLaunch({ mode: "isolated", homePath: home }, options), realpathSync(home));
+
+  // Library/Keychains as a real directory fails closed and is preserved for manual inspection.
+  const keychains = join(home, "Library", "Keychains");
+  mkdirSync(keychains);
+  const realKeychainsDiag = homes.diagnoseIsolatedHome(home, options);
+  assert.ok(!realKeychainsDiag.ok);
+  assert.deepEqual(realKeychainsDiag.issues, [{
+    path: "Library/Keychains",
+    message: "Inspect and move this path manually.",
+  }]);
+  assert.deepEqual(homes.repairIsolatedHome(home, options), {
+    ok: false,
+    error: "Library/Keychains: Inspect and move this path manually.",
+  });
+  assert.ok(lstatSync(keychains).isDirectory());
+  rmSync(keychains, { recursive: true, force: true });
+
+  // Library/Keychains as a symlink (even internal) is flagged and unlinked on repair.
+  symlinkSync(join(home, "Library", "Caches"), keychains);
+  const symKeychainsDiag = homes.diagnoseIsolatedHome(home, options);
+  assert.ok(!symKeychainsDiag.ok);
+  assert.deepEqual(symKeychainsDiag.issues, [{
+    path: "Library/Keychains",
+    message: "Unsafe symlink. Run doctor --fix.",
+  }]);
+  assert.ok(homes.repairIsolatedHome(home, options).ok);
+  assert.equal(lstatSync(keychains, { throwIfNoEntry: false }), undefined);
+
+  // Escaping symlinks inside Library/ (direct absolute, relative, and chained) are flagged and unlinked.
+  const hostPrefs = join(host, "Library", "Preferences");
+  mkdirSync(hostPrefs, { recursive: true });
+  const absEscape = join(home, "Library", "Preferences");
+  symlinkSync(hostPrefs, absEscape);
+  const relEscape = join(home, "Library", "Caches", "escape");
+  symlinkSync("../../../../outside-target", relEscape);
+  const chainedEscape = join(home, "Library", "chained");
+  symlinkSync("Preferences", chainedEscape);
+  const escapeDiag = homes.diagnoseIsolatedHome(home, options);
+  assert.ok(!escapeDiag.ok);
+  for (const rel of ["Library/Preferences", "Library/Caches/escape", "Library/chained"]) {
+    assert.ok(
+      escapeDiag.issues.some((issue) => issue.path === rel && issue.message === "Unsafe symlink. Run doctor --fix."),
+      rel,
+    );
+  }
+  assert.ok(homes.repairIsolatedHome(home, options).ok);
+  for (const path of [absEscape, relEscape, chainedEscape]) {
+    assert.equal(lstatSync(path, { throwIfNoEntry: false }), undefined, path);
+  }
+  assert.ok(homes.diagnoseIsolatedHome(home, options).ok);
+  assert.ok(existsSync(join(brewDownloads, "abc--pkg.tar.gz")));
+  assert.ok(lstatSync(join(home, "Library", "Caches", "Homebrew", "pkg--1.0")).isSymbolicLink());
+
+  // Library as a symlink remains strictly forbidden; host target stays intact.
+  const hostLibraryFile = join(host, "Library", "host-keep.txt");
+  mkdirSync(join(host, "Library"), { recursive: true });
+  writeFileSync(hostLibraryFile, "host-library");
+  rmSync(join(home, "Library"), { recursive: true, force: true });
+  symlinkSync(join(host, "Library"), join(home, "Library"));
+  const rootSymlinkDiag = homes.diagnoseIsolatedHome(home, options);
+  assert.ok(!rootSymlinkDiag.ok);
+  assert.deepEqual(rootSymlinkDiag.issues, [{
+    path: "Library",
+    message: "Unsafe symlink. Run doctor --fix.",
+  }]);
+  assert.ok(homes.repairIsolatedHome(home, options).ok);
+  assert.equal(lstatSync(join(home, "Library"), { throwIfNoEntry: false }), undefined);
+  assert.equal(readFileSync(hostLibraryFile, "utf8"), "host-library");
+});
+
+test("Library depth cap, symlink-plus-dotdot traversal, missing shared link ordering, and .cache symlinks fail closed", t => {
+  const { root, home, options } = fixture(t);
+  const host = options.hostHome;
+  const hostSsh = join(host, ".ssh");
+  mkdirSync(hostSsh, { recursive: true });
+  writeFileSync(join(hostSsh, "known_hosts"), "host-ssh");
+  mkdirSync(join(host, "Library"), { recursive: true });
+  writeFileSync(join(host, "Library", "marker"), "host-lib");
+  assert.ok(homes.prepareIsolatedHome(home, options).ok);
+
+  // B1: Subdirectory beyond MAX_LIBRARY_SCAN_DEPTH (8) fails closed instead of being silently skipped.
+  const deepDir = join(home, "Library", ...Array.from({ length: 10 }, (_, i) => `d${i}`));
+  mkdirSync(deepDir, { recursive: true });
+  const depthDiag = homes.diagnoseIsolatedHome(home, options);
+  assert.ok(!depthDiag.ok);
+  assert.ok(depthDiag.issues.some((issue) =>
+    issue.path === "Library/" + Array.from({ length: 9 }, (_, i) => `d${i}`).join("/") &&
+    issue.message === "Inspect and move this path manually."
+  ));
+  assert.equal(homes.repairIsolatedHome(home, options).ok, false);
+  rmSync(join(home, "Library"), { recursive: true, force: true });
+
+  // B2: Symlink + .. traversal (Library/Preferences -> ../.ssh/../Library) resolves to host Library via native realpath.
+  mkdirSync(join(home, "Library"), { recursive: true });
+  const dotdotLink = join(home, "Library", "Preferences");
+  symlinkSync("../.ssh/../Library", dotdotLink);
+  assert.ok(!homes.diagnoseIsolatedHome(home, options).ok);
+  assert.ok(homes.diagnoseIsolatedHome(home, options).issues.some((issue) =>
+    issue.path === "Library/Preferences" && issue.message === "Unsafe symlink. Run doctor --fix."
+  ));
+  assert.ok(homes.repairIsolatedHome(home, options).ok);
+  assert.equal(lstatSync(dotdotLink, { throwIfNoEntry: false }), undefined);
+  assert.equal(readFileSync(join(host, "Library", "marker"), "utf8"), "host-lib");
+
+  // B2: Dangling symlink inside Library fails closed as unsafe symlink.
+  const dangling = join(home, "Library", "dangling");
+  symlinkSync("does-not-exist", dangling);
+  assert.ok(!homes.diagnoseIsolatedHome(home, options).ok);
+  assert.ok(homes.repairIsolatedHome(home, options).ok);
+  assert.equal(lstatSync(dangling, { throwIfNoEntry: false }), undefined);
+
+  // B3: When .ssh initially points to an internal directory (not dangling!) and
+  // Library/Preferences -> ../.ssh exists, inspectLinks restores .ssh to host .ssh
+  // BEFORE inspectLibrary resolves Library/Preferences, catching and removing it.
+  const internalSsh = join(home, ".internal-ssh");
+  mkdirSync(internalSsh, { recursive: true });
+  unlinkSync(join(home, ".ssh"));
+  symlinkSync(internalSsh, join(home, ".ssh"));
+  symlinkSync("../.ssh", dotdotLink);
+  assert.ok(homes.repairIsolatedHome(home, options).ok);
+  assert.ok(lstatSync(join(home, ".ssh")).isSymbolicLink());
+  assert.equal(realpathSync(join(home, ".ssh")), realpathSync(hostSsh));
+  assert.equal(lstatSync(dotdotLink, { throwIfNoEntry: false }), undefined);
+  assert.ok(homes.diagnoseIsolatedHome(home, options).ok);
+  assert.equal(readFileSync(join(hostSsh, "known_hosts"), "utf8"), "host-ssh");
+  rmSync(internalSsh, { recursive: true, force: true });
+
+  // Library entry-count cap fails closed on diagnose and repair.
+  const caches = join(home, "Library", "Caches");
+  mkdirSync(caches, { recursive: true });
+  for (let i = 0; i < 6; i += 1) {
+    writeFileSync(join(caches, `item-${i}`), String(i));
+  }
+  const cappedOptions = { ...options, maxLibraryEntries: 5 };
+  assert.ok(!homes.diagnoseIsolatedHome(home, cappedOptions).ok);
+  assert.equal(homes.repairIsolatedHome(home, cappedOptions).ok, false);
+  rmSync(caches, { recursive: true, force: true });
+
+  // B4: .cache and .cache/homebrew symlinks are flagged and unlinked; regular files fail closed; real dirs pass.
+  const outsideCache = join(root, "outside-cache");
+  mkdirSync(outsideCache, { recursive: true });
+  symlinkSync(outsideCache, join(home, ".cache"));
+  assert.ok(homes.diagnoseIsolatedHome(home, options).issues.some((issue) =>
+    issue.path === ".cache" && issue.message === "Unsafe symlink. Run doctor --fix."
+  ));
+  assert.ok(homes.repairIsolatedHome(home, options).ok);
+  assert.equal(lstatSync(join(home, ".cache"), { throwIfNoEntry: false }), undefined);
+
+  writeFileSync(join(home, ".cache"), "cache-file");
+  assert.ok(homes.diagnoseIsolatedHome(home, options).issues.some((issue) =>
+    issue.path === ".cache" && issue.message === "Inspect and move this path manually."
+  ));
+  assert.equal(homes.repairIsolatedHome(home, options).ok, false);
+  assert.equal(readFileSync(join(home, ".cache"), "utf8"), "cache-file");
+  unlinkSync(join(home, ".cache"));
+
+  mkdirSync(join(home, ".cache"), { recursive: true });
+  symlinkSync(outsideCache, join(home, ".cache", "homebrew"));
+  assert.ok(homes.diagnoseIsolatedHome(home, options).issues.some((issue) =>
+    issue.path === ".cache/homebrew" && issue.message === "Unsafe symlink. Run doctor --fix."
+  ));
+  assert.ok(homes.repairIsolatedHome(home, options).ok);
+  assert.equal(lstatSync(join(home, ".cache", "homebrew"), { throwIfNoEntry: false }), undefined);
+  assert.ok(existsSync(outsideCache));
+
+  writeFileSync(join(home, ".cache", "homebrew"), "homebrew-file");
+  assert.ok(homes.diagnoseIsolatedHome(home, options).issues.some((issue) =>
+    issue.path === ".cache/homebrew" && issue.message === "Inspect and move this path manually."
+  ));
+  assert.equal(homes.repairIsolatedHome(home, options).ok, false);
+  assert.equal(readFileSync(join(home, ".cache", "homebrew"), "utf8"), "homebrew-file");
+  unlinkSync(join(home, ".cache", "homebrew"));
+
+  mkdirSync(join(home, ".cache", "homebrew"), { recursive: true });
+  assert.ok(homes.diagnoseIsolatedHome(home, options).ok);
 });
 
 test("unsafe source kinds and symlink ancestors never expose unintended host paths", t => {
@@ -159,6 +349,11 @@ test("isolated accounts force file token storage and Linux drops keyring env var
     assert.equal(buildIsolatedEnv({ ...target, homePath: base.HOME }, base, platform).AGY_CLI_FORCE_FILE_TOKEN_STORAGE, "0");
     assert.equal(buildIsolatedEnv({ ...target, mode: "host" }, { HOME: "/host" }, platform).AGY_CLI_FORCE_FILE_TOKEN_STORAGE, undefined);
   }
+  const withBrewCache = buildIsolatedEnv({ ...target, homePath: "/account" }, {
+    ...base,
+    HOMEBREW_CACHE: "/host/Library/Caches/Homebrew",
+  }, "darwin");
+  assert.equal(withBrewCache.HOMEBREW_CACHE, join("/account", ".cache", "homebrew"));
 });
 
 test("doctor diagnoses and repair migrates legacy unified fallback tokens safely", t => {

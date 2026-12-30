@@ -171,18 +171,81 @@ export function turnEffects(frame: Frame) {
 
 const EXECUTOR = /(?:^|\n)\s*(?:⚠️?\s*)?agent executor error\s*:/iu;
 const QUOTA_ERROR = /^(?:quota[ _-]?(?:exhausted|exceeded|reached)|resource[ _-]?exhausted|too many requests|you(?:'ve| have)? hit your .*limit)\b/iu;
-const LIMIT_ERROR = /^(?:rate[ _-]?limit(?:ed)?|usage limit)(?:[ _-]+(?:exceeded|reached|exhausted|error|hit)\b|\s*[:.!]|\s*$)/iu;
+const LIMIT_ERROR = /^(?:rate[ _-]?limit(?:ed)?|usage[ _-]+limit)(?:[ _-]+(?:exceeded|reached|exhausted|error|hit)\b|\s*[:.!]|\s*$)/iu;
+const WARNED_MODIFIER_LIMIT = /^(?:[a-z0-9]+ ){1,4}(?:quota ?(?:exhausted|exceeded|reached)\b|(?:usage|rate) limit(?:ed)?(?: (?:exceeded|reached|exhausted|error|hit)\b|\s*[:.!]|\s*$))/iu;
 const STATUS_ERROR = /^429(?:\s*[:.!,]|\s*$|\s+(?:quota|rate|too many|resource|usage|error\b))/iu;
+const HIT_LIMIT_LEADS = ["you hit your ", "you've hit your ", "you have hit your "] as const;
+const STATUS_SUFFIXES = ["quota", "rate", "too many", "resource", "usage", "error"] as const;
+const PLAIN_PREFIXES = [
+  "agent executor error:",
+  "error:",
+  "http:",
+  "http 429",
+  "quotaexhausted",
+  "quotaexceeded",
+  "quotareached",
+  "quota exhausted",
+  "quota exceeded",
+  "quota reached",
+  "resourceexhausted",
+  "resource exhausted",
+  "too many requests",
+  "rate limit exceeded",
+  "rate limit reached",
+  "rate limit exhausted",
+  "rate limit error",
+  "rate limit hit",
+  "rate limited",
+  "ratelimit exceeded",
+  "ratelimit reached",
+  "ratelimit exhausted",
+  "ratelimit error",
+  "ratelimit hit",
+  "ratelimited",
+  "usage limit exceeded",
+  "usage limit reached",
+  "usage limit exhausted",
+  "usage limit error",
+  "usage limit hit",
+  "usage limit",
+  ...HIT_LIMIT_LEADS,
+  "429",
+] as const;
+
+function hasWarningLead(text: string): boolean {
+  return /^\s*⚠/u.test(text);
+}
+
+function stripDiagnosticLead(text: string): string {
+  return text.trimStart().replace(/^⚠️?\s*/u, "").replace(/^(?:error|http)[: ]+/iu, "");
+}
 
 function isDiagnostic(text: string): boolean {
-  const message = text.trimStart().replace(/^⚠️?\s*/u, "").replace(/^(?:error|http)[: ]+/iu, "");
-  return EXECUTOR.test(text) || QUOTA_ERROR.test(message) || LIMIT_ERROR.test(message) || STATUS_ERROR.test(message);
+  const message = stripDiagnosticLead(text);
+  if (EXECUTOR.test(text) || QUOTA_ERROR.test(message) || LIMIT_ERROR.test(message) || STATUS_ERROR.test(message)) {
+    return true;
+  }
+  return hasWarningLead(text) && WARNED_MODIFIER_LIMIT.test(message.replace(/[ _-]+/g, " "));
 }
 
 export function possibleDiagnostic(text: string): boolean {
-  const prefix = text.trimStart().replace(/^⚠️?\s*/u, "").toLowerCase();
-  return isDiagnostic(text) || ["agent executor error:", "quota exhausted", "429", "rate limit"]
-    .some(start => start.startsWith(prefix));
+  if (isDiagnostic(text)) {
+    return true;
+  }
+  const trimmed = text.trimStart();
+  if (trimmed.startsWith("⚠")) {
+    return trimmed.length < 160 && !trimmed.includes("\n");
+  }
+  const normalized = stripDiagnosticLead(text).replace(/[ _-]+/g, " ").toLowerCase();
+  if (PLAIN_PREFIXES.some(start => start.startsWith(normalized))) {
+    return true;
+  }
+  if (normalized.startsWith("429 ")) {
+    const rest = normalized.slice(4);
+    return rest.length === 0 || STATUS_SUFFIXES.some(suffix => suffix.startsWith(rest));
+  }
+  return normalized.length < 80 && !normalized.includes("\n") &&
+    HIT_LIMIT_LEADS.some(lead => normalized.startsWith(lead));
 }
 
 export function classifyAcpTurnFailure(input: {
@@ -200,7 +263,14 @@ export function classifyAcpTurnFailure(input: {
     return classifyAgyError(input.stderr, input.exitCode);
   }
   const text = input.endTurnText ?? "";
-  return isDiagnostic(text) ? classifyAgyError(text) : undefined;
+  if (!isDiagnostic(text)) {
+    return undefined;
+  }
+  const classification = classifyAgyError(text);
+  if (!EXECUTOR.test(text) && (classification.kind === "tos_violation" || classification.kind === "validation_required")) {
+    return undefined;
+  }
+  return classification;
 }
 
 export function decideFailoverAction(input: {

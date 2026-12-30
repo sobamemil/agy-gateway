@@ -226,17 +226,34 @@ test("Library depth cap, symlink-plus-dotdot traversal, missing shared link orde
   assert.ok(homes.repairIsolatedHome(home, options).ok);
   assert.equal(lstatSync(dangling, { throwIfNoEntry: false }), undefined);
 
-  // B3: When .ssh is missing initially and Library/Preferences -> ../.ssh exists,
-  // inspectLinks restores .ssh BEFORE inspectLibrary checks Library/Preferences.
+  // B3: When .ssh initially points to an internal directory (not dangling!) and
+  // Library/Preferences -> ../.ssh exists, inspectLinks restores .ssh to host .ssh
+  // BEFORE inspectLibrary resolves Library/Preferences, catching and removing it.
+  const internalSsh = join(home, ".internal-ssh");
+  mkdirSync(internalSsh, { recursive: true });
   unlinkSync(join(home, ".ssh"));
+  symlinkSync(internalSsh, join(home, ".ssh"));
   symlinkSync("../.ssh", dotdotLink);
   assert.ok(homes.repairIsolatedHome(home, options).ok);
   assert.ok(lstatSync(join(home, ".ssh")).isSymbolicLink());
+  assert.equal(realpathSync(join(home, ".ssh")), realpathSync(hostSsh));
   assert.equal(lstatSync(dotdotLink, { throwIfNoEntry: false }), undefined);
   assert.ok(homes.diagnoseIsolatedHome(home, options).ok);
   assert.equal(readFileSync(join(hostSsh, "known_hosts"), "utf8"), "host-ssh");
+  rmSync(internalSsh, { recursive: true, force: true });
 
-  // B4: .cache and .cache/homebrew symlinks are flagged and unlinked; real directories pass.
+  // Library entry-count cap fails closed on diagnose and repair.
+  const caches = join(home, "Library", "Caches");
+  mkdirSync(caches, { recursive: true });
+  for (let i = 0; i < 6; i += 1) {
+    writeFileSync(join(caches, `item-${i}`), String(i));
+  }
+  const cappedOptions = { ...options, maxLibraryEntries: 5 };
+  assert.ok(!homes.diagnoseIsolatedHome(home, cappedOptions).ok);
+  assert.equal(homes.repairIsolatedHome(home, cappedOptions).ok, false);
+  rmSync(caches, { recursive: true, force: true });
+
+  // B4: .cache and .cache/homebrew symlinks are flagged and unlinked; regular files fail closed; real dirs pass.
   const outsideCache = join(root, "outside-cache");
   mkdirSync(outsideCache, { recursive: true });
   symlinkSync(outsideCache, join(home, ".cache"));
@@ -246,6 +263,14 @@ test("Library depth cap, symlink-plus-dotdot traversal, missing shared link orde
   assert.ok(homes.repairIsolatedHome(home, options).ok);
   assert.equal(lstatSync(join(home, ".cache"), { throwIfNoEntry: false }), undefined);
 
+  writeFileSync(join(home, ".cache"), "cache-file");
+  assert.ok(homes.diagnoseIsolatedHome(home, options).issues.some((issue) =>
+    issue.path === ".cache" && issue.message === "Inspect and move this path manually."
+  ));
+  assert.equal(homes.repairIsolatedHome(home, options).ok, false);
+  assert.equal(readFileSync(join(home, ".cache"), "utf8"), "cache-file");
+  unlinkSync(join(home, ".cache"));
+
   mkdirSync(join(home, ".cache"), { recursive: true });
   symlinkSync(outsideCache, join(home, ".cache", "homebrew"));
   assert.ok(homes.diagnoseIsolatedHome(home, options).issues.some((issue) =>
@@ -254,6 +279,14 @@ test("Library depth cap, symlink-plus-dotdot traversal, missing shared link orde
   assert.ok(homes.repairIsolatedHome(home, options).ok);
   assert.equal(lstatSync(join(home, ".cache", "homebrew"), { throwIfNoEntry: false }), undefined);
   assert.ok(existsSync(outsideCache));
+
+  writeFileSync(join(home, ".cache", "homebrew"), "homebrew-file");
+  assert.ok(homes.diagnoseIsolatedHome(home, options).issues.some((issue) =>
+    issue.path === ".cache/homebrew" && issue.message === "Inspect and move this path manually."
+  ));
+  assert.equal(homes.repairIsolatedHome(home, options).ok, false);
+  assert.equal(readFileSync(join(home, ".cache", "homebrew"), "utf8"), "homebrew-file");
+  unlinkSync(join(home, ".cache", "homebrew"));
 
   mkdirSync(join(home, ".cache", "homebrew"), { recursive: true });
   assert.ok(homes.diagnoseIsolatedHome(home, options).ok);

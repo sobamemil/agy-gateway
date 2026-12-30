@@ -322,12 +322,16 @@ test("quota diagnostic detection handles modifier prefixes and streamed chunks w
 
   for (const compound of [
     "⚠ 5-hour third-party usage limit reached. Switch to Gemini models or wait for your limit to reset. Resets in 2h16m55s.",
+    "⚠ 5-hour third-party usage_limit_reached.",
     "⚠ Weekly third-party usage limit reached.",
     "⚠ 5-hour Gemini usage limit reached.",
     "⚠ 5-hour third-party usage limit exceeded.",
     "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h22m27s.",
     "⚠ organization third-party quota exhausted.",
     "⚠ 3p usage limit hit.",
+    "⚠ Usage limit.",
+    "⚠ Usage limit",
+    "Usage limit.",
   ]) {
     assert.equal(classifyAgyError(compound).kind, "rate_limit", compound);
     assert.equal(classifyAcpTurnFailure({ endTurnText: compound })?.kind, "rate_limit", compound);
@@ -335,14 +339,20 @@ test("quota diagnostic detection handles modifier prefixes and streamed chunks w
   }
 
   for (const phrase of [
-    "HTTP 429 Too Many Requests",
-    "Rate limit exceeded",
-    "You have hit your weekly limit",
-    "You've hit your daily limit",
     "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h22m27s.",
     "⚠ 5-hour third-party usage limit reached. Switch to Gemini models or wait for your limit to reset. Resets in 2h16m55s.",
-    "5-hour third-party usage limit error",
-    "Agent executor error: 429 quota exhausted",
+    "⚠ 5-hour third-party usage_limit_reached.",
+    "⚠ Usage limit.",
+    "⚠ Usage limit",
+    "Usage limit.",
+    "HTTP 429 Too Many Requests",
+    "Rate limit exceeded",
+    "You hit your weekly limit",
+    "You've hit your usage limit",
+    "You have hit your weekly limit",
+    "QuotaExceeded",
+    "ResourceExhausted",
+    "Agent executor error: boom",
   ]) {
     for (let k = 1; k <= phrase.length; k += 1) {
       const slice = phrase.slice(0, k);
@@ -352,11 +362,12 @@ test("quota diagnostic detection handles modifier prefixes and streamed chunks w
 
   for (const prose of [
     "I hit the Individual quota reached message yesterday.",
+    "Team quota reached 100% last week.",
     "The team quota reached 100% last week.",
     "I hit the 5-hour third-party usage limit reached error.",
     "API usage limit: 100 requests per minute.",
     "API usage limit: see the terms of service for details.",
-    "Usage limit: 100 requests per minute.",
+    "API usage limit error handling should distinguish VALIDATION_REQUIRED from 429.",
     "5-hour sleep is recommended for recovery.",
     "Third-party libraries should be audited.",
     "Gemini can explain how this works.",
@@ -372,6 +383,10 @@ test("quota diagnostic detection handles modifier prefixes and streamed chunks w
   }
   assert.equal(
     classifyAcpTurnFailure({ endTurnText: "Rate limit exceeded; see the terms of service for details." }),
+    undefined,
+  );
+  assert.equal(
+    classifyAcpTurnFailure({ endTurnText: "Rate limit exceeded; VALIDATION_REQUIRED is handled separately." }),
     undefined,
   );
   assert.equal(

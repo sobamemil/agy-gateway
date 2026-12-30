@@ -47,6 +47,7 @@ export interface IsolatedHomeOptions {
   readonly mode?: "host" | "isolated";
   readonly accountsRoot?: string;
   readonly hostHome?: string;
+  readonly maxLibraryEntries?: number;
 }
 
 export type PathValidation =
@@ -352,7 +353,7 @@ function inspectCacheDirectories(target: string, repair: boolean, issues: HomeIs
   }
 }
 
-function inspectLibrary(target: string, repair: boolean, issues: HomeIssue[]): void {
+function inspectLibrary(target: string, repair: boolean, issues: HomeIssue[], maxEntries: number): void {
   const library = join(target, "Library");
   const entry = lstatIfPresent(library);
   if (!entry) {
@@ -393,7 +394,7 @@ function inspectLibrary(target: string, repair: boolean, issues: HomeIssue[]): v
     }
     for (const name of names) {
       scannedEntries += 1;
-      if (scannedEntries > MAX_LIBRARY_SCAN_ENTRIES) {
+      if (scannedEntries > maxEntries) {
         issues.push({ path: current.rel, message: "Inspect and move this path manually." });
         stack.length = 0;
         break;
@@ -443,7 +444,7 @@ function inspectHome(homePath: string, options: IsolatedHomeOptions, repair: boo
   inspectDirectories(realRoot, relativePath, repair, issues);
   const linkedSources = inspectLinks(target, hostHome, repair, issues);
   inspectCacheDirectories(target, repair, issues);
-  inspectLibrary(target, repair, issues);
+  inspectLibrary(target, repair, issues, options.maxLibraryEntries ?? MAX_LIBRARY_SCAN_ENTRIES);
   inspectTokenStorage(target, repair, issues);
   return { homePath: target, linkedSources, issues };
 }

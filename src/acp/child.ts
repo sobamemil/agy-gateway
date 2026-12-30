@@ -10,6 +10,12 @@ import type { AgyErrorClassification, RoutingBucket } from "../core/types.js";
 import { loadRawProxyUrl, postAcpEvent, resolveAcpSelection, type AcpEventArgs } from "./daemon-client.js";
 import { record, type Frame, type SessionState } from "./failover-core.js";
 import { isIgnorablePipeError, parseJsonRecord } from "./protocol-normalize.js";
+import type { SelectedAccount } from "./selection.js";
+
+export type SessionLoadOpenResult =
+  | { readonly kind: "current" }
+  | { readonly kind: "switched"; readonly child: AcpChild }
+  | { readonly kind: "rejected"; readonly detail: string };
 
 const BOOTSTRAP_TIMEOUT_MS = 30_000;
 const TERMINATION_GRACE_MS = 1_500;
@@ -64,7 +70,7 @@ export class AcpChild {
     private readonly event: (args: Omit<AcpEventArgs, "sessionId" | "accountId">) => Promise<boolean>,
     private readonly options: ProxyOptions,
     env: NodeJS.ProcessEnv,
-    onLine: (line: string) => void,
+    onLine: (line: string, child: AcpChild) => void,
   ) {
     const child = spawn(resolveAgyBinary(), ["--no-server", "acp", ...options.extraArgs], {
       env, stdio: "pipe",
@@ -92,32 +98,28 @@ export class AcpChild {
       this.tail = Buffer.concat([this.tail, data.subarray(-STDERR_BYTES)]).subarray(-STDERR_BYTES);
       process.stderr.write(data);
     });
-    if (child.stdout && options.failover) {
+    if (child.stdout) {
       const output = createInterface({ input: child.stdout, terminal: false });
       output.on("line", line => {
         if (this.handshake) {
           this.handleHandshake(line);
         } else {
-          onLine(line);
+          onLine(line, this);
         }
       });
       output.on("error", () => this.stop());
     }
   }
 
-  static async open(
-    options: ProxyOptions, excluded: readonly string[], model: string | undefined,
-    signal: AbortSignal, onLine: (line: string) => void,
+  private static async spawnForSelection(
+    options: ProxyOptions,
+    account: SelectedAccount,
+    sessionId: string,
+    excluded: readonly string[],
+    signal: AbortSignal,
+    onLine: (line: string, child: AcpChild) => void,
   ): Promise<AcpChild> {
-    signal.throwIfAborted();
     const { gatewayUrl, authToken, bucket, dbPath } = options;
-    const sessionId = randomUUID();
-    const selection = await resolveAcpSelection(gatewayUrl, bucket, sessionId, authToken, excluded, model);
-    if (!selection.ok) {
-      const retry = selection.retryAfterMs ? ` Retry after about ${Math.ceil(selection.retryAfterMs / 1000)}s.` : "";
-      throw new Error(redactAndTrim(selection.detail, 400) + retry);
-    }
-    const account = selection.account;
     const event = (args: Omit<AcpEventArgs, "sessionId" | "accountId">) =>
       postAcpEvent(gatewayUrl.baseUrl, { ...args, sessionId, accountId: account.id }, authToken);
     try {
@@ -139,6 +141,57 @@ export class AcpChild {
       await event({ event: "session_release", bucket, exitCode: null });
       throw error;
     }
+  }
+
+  static async open(
+    options: ProxyOptions, excluded: readonly string[], model: string | undefined,
+    signal: AbortSignal, onLine: (line: string, child: AcpChild) => void,
+  ): Promise<AcpChild> {
+    signal.throwIfAborted();
+    const { gatewayUrl, authToken, bucket } = options;
+    const sessionId = randomUUID();
+    const selection = await resolveAcpSelection(gatewayUrl, bucket, sessionId, authToken, excluded, model);
+    if (!selection.ok) {
+      const retry = selection.retryAfterMs ? ` Retry after about ${Math.ceil(selection.retryAfterMs / 1000)}s.` : "";
+      throw new Error(redactAndTrim(selection.detail, 400) + retry);
+    }
+    return AcpChild.spawnForSelection(options, selection.account, sessionId, excluded, signal, onLine);
+  }
+
+  static async openForSessionLoad(
+    options: ProxyOptions,
+    resumeSessionId: string,
+    currentAccountId: string,
+    model: string | undefined,
+    signal: AbortSignal,
+    onLine: (line: string, child: AcpChild) => void,
+  ): Promise<SessionLoadOpenResult> {
+    signal.throwIfAborted();
+    const { gatewayUrl, authToken, bucket } = options;
+    const leaseId = randomUUID();
+    const selection = await resolveAcpSelection(gatewayUrl, bucket, leaseId, authToken, [], model, {
+      resumeSessionId,
+      currentAccountId,
+    });
+    if (!selection.ok) {
+      if (selection.reason === "session_not_found") {
+        return { kind: "current" };
+      }
+      const retry = selection.retryAfterMs ? ` Retry after about ${Math.ceil(selection.retryAfterMs / 1000)}s.` : "";
+      return { kind: "rejected", detail: redactAndTrim(selection.detail, 400) + retry };
+    }
+    if (selection.alreadySelected || selection.account.id === currentAccountId) {
+      if (selection.reserved && selection.sessionId) {
+        await postAcpEvent(
+          gatewayUrl.baseUrl,
+          { event: "session_release", sessionId: selection.sessionId, accountId: selection.account.id, bucket, exitCode: null },
+          authToken,
+        );
+      }
+      return { kind: "current" };
+    }
+    const child = await AcpChild.spawnForSelection(options, selection.account, leaseId, [], signal, onLine);
+    return { kind: "switched", child };
   }
 
   // Serialize lifecycle messages per child without delaying either side of the prompt stream.
@@ -237,7 +290,7 @@ export class AcpChild {
     }
   }
 
-  async bootstrap(state: SessionState, cancel: AbortSignal): Promise<string> {
+  private async withHandshake<T>(cancel: AbortSignal, run: (request: (method: string, params: Frame) => Promise<Frame>) => Promise<T>): Promise<T> {
     const signal = AbortSignal.any([cancel, AbortSignal.timeout(BOOTSTRAP_TIMEOUT_MS)]);
     const abort = () => this.handshake?.response.reject(signal.reason);
     signal.addEventListener("abort", abort);
@@ -253,6 +306,21 @@ export class AcpChild {
       return response.promise;
     };
     try {
+      return await run(request);
+    } finally {
+      this.handshake = undefined;
+      signal.removeEventListener("abort", abort);
+    }
+  }
+
+  async initializeOnly(initializeParams: Frame | undefined, cancel: AbortSignal): Promise<void> {
+    await this.withHandshake(cancel, async request => {
+      await request("initialize", initializeParams ?? { protocolVersion: 1 });
+    });
+  }
+
+  async bootstrap(state: SessionState, cancel: AbortSignal): Promise<string> {
+    return this.withHandshake(cancel, async request => {
       await request("initialize", state.initializeParams ?? { protocolVersion: 1 });
       const { sessionId } = await request("session/new", state.sessionNewParams ?? {});
       if (typeof sessionId !== "string" || !sessionId) {
@@ -267,9 +335,6 @@ export class AcpChild {
         await request("session/set_mode", { sessionId, modeId: state.currentMode });
       }
       return sessionId;
-    } finally {
-      this.handshake = undefined;
-      signal.removeEventListener("abort", abort);
-    }
+    });
   }
 }

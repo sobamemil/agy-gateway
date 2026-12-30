@@ -119,11 +119,20 @@ function isRedirectStatus(status: number): boolean {
   return status >= 300 && status < 400;
 }
 
+export interface AcpSelectionOptions {
+  readonly resumeSessionId?: string;
+  readonly currentAccountId?: string;
+}
+
 function selectionFailure(reason: string, detail: string): AcpSelection {
   return { ok: false, reason, retryAfterMs: null, detail };
 }
 
-async function parseDaemonSelectionResponse(response: Response, expectedSessionId: string): Promise<AcpSelection> {
+async function parseDaemonSelectionResponse(
+  response: Response,
+  expectedSessionId: string,
+  allowAlreadySelected = false,
+): Promise<AcpSelection> {
   if (isRedirectStatus(response.status)) {
     return selectionFailure(
       "redirect_blocked",
@@ -150,6 +159,9 @@ async function parseDaemonSelectionResponse(response: Response, expectedSessionI
     return selectionFailure("invalid_response", "Gateway daemon returned an invalid selection payload.");
   }
   if (selection.ok) {
+    if (allowAlreadySelected && selection.alreadySelected === true) {
+      return selection;
+    }
     if (selection.reserved !== true || !selection.sessionId) {
       return selectionFailure("reservation_missing", "Gateway daemon did not confirm an atomic ACP reservation.");
     }
@@ -175,7 +187,9 @@ export async function resolveAcpSelection(
   authToken: string | null,
   excludeAccountIds?: readonly string[],
   model?: string,
+  extra?: AcpSelectionOptions,
 ): Promise<AcpSelection> {
+  const allowAlreadySelected = Boolean(extra?.resumeSessionId && extra?.currentAccountId);
   try {
     const response = await fetch(`${target.baseUrl}/api/router/select`, {
       method: "POST",
@@ -183,11 +197,22 @@ export async function resolveAcpSelection(
         accept: "application/json",
         "content-type": "application/json",
       }),
-      body: JSON.stringify({ interface: "acp", bucket, sessionId, pid: process.pid, reserve: true, softConcurrency: true, excludeAccountIds, model }),
+      body: JSON.stringify({
+        interface: "acp",
+        bucket,
+        sessionId,
+        pid: process.pid,
+        reserve: true,
+        softConcurrency: true,
+        excludeAccountIds,
+        model,
+        ...(extra?.resumeSessionId ? { resumeSessionId: extra.resumeSessionId } : {}),
+        ...(extra?.currentAccountId ? { currentAccountId: extra.currentAccountId } : {}),
+      }),
       redirect: "manual",
       signal: AbortSignal.timeout(SELECT_TIMEOUT_MS),
     });
-    return await parseDaemonSelectionResponse(response, sessionId);
+    return await parseDaemonSelectionResponse(response, sessionId, allowAlreadySelected);
   } catch (error) {
     return selectionFailure(
       "daemon_unreachable",

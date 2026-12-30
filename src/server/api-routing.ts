@@ -3,7 +3,8 @@ import { validateModelName } from "../core/openai-format.js";
 import { resolveRoutingBucket } from "../core/quota.js";
 import { hasProxyAuth, maskProxyUrl, redactAndTrim } from "../core/redact.js";
 import { selectAccount } from "../core/router.js";
-import type { Account, AttemptError, RoutingBucket } from "../core/types.js";
+import type { Account, AttemptError, ResolvedBucket, RoutingBucket, Settings } from "../core/types.js";
+import { isSafeConversationId, resolveSessionOwner } from "./acp-session-owner.js";
 import { applyAttemptFailure } from "./chat-outcomes.js";
 import { isLoopbackHost } from "./bind.js";
 import type { GatewayContext } from "./context.js";
@@ -84,7 +85,37 @@ interface ParsedSelectRequest {
   readonly interfaceName: string;
   readonly reserve: boolean;
   readonly sessionId: string | null;
+  readonly resumeSessionId: string | null;
+  readonly currentAccountId: string | null;
   readonly pid: number | null;
+}
+
+function parseResumeSessionId(raw: unknown): string | null | "invalid" {
+  if (raw === undefined || raw === null || raw === "") {
+    return null;
+  }
+  if (typeof raw !== "string") {
+    return "invalid";
+  }
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) {
+    return null;
+  }
+  return isSafeConversationId(trimmed) ? trimmed : "invalid";
+}
+
+function parseOptionalAccountId(raw: unknown): string | null | "invalid" {
+  if (raw === undefined || raw === null || raw === "") {
+    return null;
+  }
+  if (typeof raw !== "string") {
+    return "invalid";
+  }
+  const trimmed = raw.trim();
+  if (trimmed.length === 0 || trimmed.length > 128) {
+    return "invalid";
+  }
+  return trimmed;
 }
 
 async function parseSelectRequest(
@@ -138,12 +169,102 @@ async function parseSelectRequest(
   if (sessionId === "invalid") {
     return { ok: false, status: 400, error: "sessionId is invalid.", code: "invalid_session" };
   }
+  const rawResumeSession = body.resumeSessionId ?? url.searchParams.get("resumeSessionId");
+  const resumeSessionId = parseResumeSessionId(rawResumeSession);
+  if (resumeSessionId === "invalid") {
+    return { ok: false, status: 400, error: "resumeSessionId is invalid.", code: "invalid_resume_session" };
+  }
+  const rawCurrentAccount = body.currentAccountId ?? url.searchParams.get("currentAccountId");
+  const currentAccountId = parseOptionalAccountId(rawCurrentAccount);
+  if (currentAccountId === "invalid") {
+    return { ok: false, status: 400, error: "currentAccountId is invalid.", code: "invalid_current_account" };
+  }
   const pid =
     !ctx.config.allowNonLoopback && isLocalClientRequest(req)
       ? parseOptionalPid(body.pid ?? url.searchParams.get("pid"))
       : null;
   const reserve = reserveFlag || (req.method === "POST" && sessionId !== null);
-  return { ok: true, value: { rawBucket, rawModel: model, interfaceName, reserve, sessionId, pid, excludeAccountIds } };
+  return {
+    ok: true,
+    value: { rawBucket, rawModel: model, interfaceName, reserve, sessionId, resumeSessionId, currentAccountId, pid, excludeAccountIds },
+  };
+}
+
+function maskAccountPayload(account: Account) {
+  return {
+    ...account,
+    proxyUrl: maskProxyUrl(account.proxyUrl),
+    hasProxyAuth: hasProxyAuth(account.proxyUrl),
+  };
+}
+
+function handleResumeSelect(
+  ctx: GatewayContext,
+  res: ServerResponse,
+  parsed: ParsedSelectRequest,
+  resolvedBucket: ResolvedBucket,
+  settings: Settings,
+  nowMs: number,
+): void {
+  const { resumeSessionId, currentAccountId, interfaceName, reserve, sessionId, pid, excludeAccountIds } = parsed;
+  const resolved = resolveSessionOwner({
+    accounts: ctx.store.listAccounts(),
+    resumeSessionId: resumeSessionId!,
+    currentAccountId,
+    excludeAccountIds,
+    bucket: resolvedBucket,
+    nowMs,
+  });
+  if (!resolved.ok) {
+    sendJson(res, 200, {
+      ok: false,
+      reason: resolved.reason,
+      retryAfterMs: resolved.retryAfterMs,
+      detail: resolved.detail,
+      interface: interfaceName,
+      bucket: resolvedBucket,
+      policy: settings.strategy,
+    });
+    return;
+  }
+  if (resolved.alreadySelected) {
+    sendJson(res, 200, {
+      ok: true,
+      alreadySelected: true,
+      reason: "session_owner_current",
+      bucket: resolvedBucket,
+      effectiveRemainingPct: resolved.effectiveRemainingPct,
+      unknownQuota: resolved.unknownQuota,
+      account: maskAccountPayload(resolved.account),
+      interface: interfaceName,
+      policy: settings.strategy,
+    });
+    return;
+  }
+  const acp = interfaceName === "acp";
+  let effectiveSessionId: string | null = null;
+  if (reserve) {
+    effectiveSessionId = sessionId ?? newIdentifier("acp-sess");
+    const began = acp
+      ? ctx.tracker.sessionAccountIdOf(effectiveSessionId, nowMs) === null &&
+        ctx.tracker.beginSession(effectiveSessionId, resolved.account.id, nowMs, { pid })
+      : ctx.tracker.begin(`acp:${effectiveSessionId}`, resolved.account.id, nowMs, { kind: "acp", pid });
+    if (!began) {
+      sendError(res, 409, "ACP session id is already reserved or completed.", "session_conflict");
+      return;
+    }
+  }
+  sendJson(res, 200, {
+    ok: true,
+    reason: "session_owner",
+    bucket: resolvedBucket,
+    effectiveRemainingPct: resolved.effectiveRemainingPct,
+    unknownQuota: resolved.unknownQuota,
+    account: maskAccountPayload(resolved.account),
+    interface: interfaceName,
+    policy: settings.strategy,
+    ...(reserve ? { reserved: true, sessionId: effectiveSessionId } : {}),
+  });
 }
 
 /**
@@ -166,12 +287,16 @@ export async function handleRouterSelect(
     sendError(res, parsed.status, parsed.error, parsed.code);
     return;
   }
-  const { rawBucket, rawModel, interfaceName, reserve, sessionId, pid, excludeAccountIds } = parsed.value;
+  const { rawBucket, rawModel, interfaceName, reserve, sessionId, resumeSessionId, pid, excludeAccountIds } = parsed.value;
   const resolvedBucket = resolveRoutingBucket(rawBucket as RoutingBucket, rawModel);
   const settings = ctx.store.getSettings();
   // Keep selection and registration synchronous so the next tab sees the updated load.
   const acp = interfaceName === "acp";
   const nowMs = ctx.clock();
+  if (resumeSessionId !== null) {
+    handleResumeSelect(ctx, res, parsed.value, resolvedBucket, settings, nowMs);
+    return;
+  }
   const selection = selectAccount({
     accounts: ctx.store.listAccounts(),
     activeConcurrency: ctx.tracker.snapshot(nowMs),
@@ -200,11 +325,7 @@ export async function handleRouterSelect(
     }
     sendJson(res, 200, {
       ...selection,
-      account: {
-        ...selection.account,
-        proxyUrl: maskProxyUrl(selection.account.proxyUrl),
-        hasProxyAuth: hasProxyAuth(selection.account.proxyUrl),
-      },
+      account: maskAccountPayload(selection.account),
       interface: interfaceName,
       policy: settings.strategy,
       ...(reserve ? { reserved: true, sessionId: effectiveSessionId } : {}),

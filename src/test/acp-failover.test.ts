@@ -75,6 +75,20 @@ input.on("line", line => {
       text("⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h22m27s.");
       return send({id,result:{stopReason:"end_turn"}});
     }
+    if (scenario === "third-party-usage-limit" || scenario === "third-party-usage-limit-tool") {
+      if (scenario === "third-party-usage-limit-tool") {
+        update({sessionUpdate:"tool_call",toolCallId:"t",title:"edit",kind:"edit"});
+      }
+      text("⚠");
+      text(" 5-hour");
+      text(" third-party");
+      text(" usage limit reached. Switch to Gemini models or wait for your limit to reset. Resets in 2h16m55s.");
+      return send({id,result:{stopReason:"end_turn"}});
+    }
+    if (scenario === "third-party-usage-limit-single") {
+      text("⚠ 5-hour third-party usage limit reached. Switch to Gemini models or wait for your limit to reset. Resets in 2h16m55s.");
+      return send({id,result:{stopReason:"end_turn"}});
+    }
     return send({id,error:{code:429,message:"429 quota exhausted"}});
   }
   text(home + " answer");
@@ -170,7 +184,10 @@ async function openSession(t: TestContext, scenario: string) {
   return { trace, prompt, request, updates, harness, finish, send, child, selections, events };
 }
 
-for (const scenario of ["retry", "crash", "executor", "individual-quota", "individual-quota-single"]) {
+for (const scenario of [
+  "retry", "crash", "executor", "individual-quota", "individual-quota-single",
+  "third-party-usage-limit", "third-party-usage-limit-single",
+]) {
   test("ACP transparent pre-tool recovery via " + scenario, { timeout: 10000 }, async (t) => {
     const session = await openSession(t, scenario);
     const reply = await session.prompt(7, "second");
@@ -231,6 +248,20 @@ test("ACP multi-chunk individual quota after tool call swaps for next turn witho
   await session.finish();
 });
 
+test("ACP multi-chunk 5-hour third-party usage limit after tool call swaps for next turn without leak", { timeout: 10000 }, async (t) => {
+  const session = await openSession(t, "third-party-usage-limit-tool");
+  const response = await session.prompt(7, "second");
+  assert.equal(response.result?.stopReason, "end_turn");
+  assert.doesNotMatch(JSON.stringify(session.updates), /third-party usage limit|5-hour|⚠/);
+  assert.match(session.updates.at(-1)?.params?.update.content?.text ?? "", /switched/i);
+  assert.equal((await session.prompt(8, "continue")).result?.stopReason, "end_turn");
+  assert.equal(session.updates.at(-1)?.params?.update.content?.text, "beta answer");
+  const prompts = session.trace().filter(call => call.method === "session/prompt");
+  assert.deepEqual(prompts.map(call => call.id), [6, 7, 8]);
+  assert.match(prompts[2].params.prompt[0].text, /Session Handoff.*stopped mid-way/s);
+  await session.finish();
+});
+
 test("quota diagnostic detection handles modifier prefixes and streamed chunks without holding normal prose", () => {
   const sample = "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h22m27s.";
   assert.equal(classifyAgyError(sample).kind, "rate_limit");
@@ -256,12 +287,33 @@ test("quota diagnostic detection handles modifier prefixes and streamed chunks w
     }
   }
 
+  for (const compound of [
+    "⚠ 5-hour third-party usage limit reached. Switch to Gemini models or wait for your limit to reset. Resets in 2h16m55s.",
+    "⚠ Weekly third-party usage limit reached.",
+    "⚠ 5-hour Gemini usage limit reached.",
+    "⚠ 5-hour third-party usage limit exceeded.",
+    "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h22m27s.",
+    "⚠ organization third-party quota exhausted.",
+    "⚠ 3p usage limit hit.",
+  ]) {
+    assert.equal(classifyAgyError(compound).kind, "rate_limit", compound);
+    assert.equal(classifyAcpTurnFailure({ endTurnText: compound })?.kind, "rate_limit", compound);
+    assert.equal(possibleDiagnostic(compound), true, compound);
+  }
+
   for (const prefix of [
     "⚠",
     "⚠ Individual",
     "⚠ Individual ",
     "⚠ Individual quota",
     "⚠ Individual quota reached",
+    "⚠ 5-hour",
+    "⚠ 5-hour third",
+    "⚠ 5-hour third-",
+    "⚠ 5-hour third-party",
+    "⚠ 5-hour third-party usage",
+    "⚠ 5-hour third-party usage limit",
+    "⚠ 5-hour third-party usage limit reach",
     "Error: Individual",
     "Error: Individual quota",
     "5-hour quota",
@@ -272,6 +324,10 @@ test("quota diagnostic detection handles modifier prefixes and streamed chunks w
   for (const prose of [
     "I hit the Individual quota reached message yesterday.",
     "The team quota reached 100% last week.",
+    "I hit the 5-hour third-party usage limit reached error.",
+    "5-hour sleep is recommended for recovery.",
+    "Third-party libraries should be audited.",
+    "Gemini can explain how this works.",
     "Individual plans include priority support.",
     "Individual pricing starts at $20.",
     "The answer is 42.",

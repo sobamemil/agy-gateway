@@ -170,15 +170,26 @@ export function turnEffects(frame: Frame) {
 }
 
 const EXECUTOR = /(?:^|\n)\s*(?:⚠️?\s*)?agent executor error\s*:/iu;
-const QUOTA_MODIFIERS = [
-  "individual", "personal", "account", "team", "org", "organization",
-  "workspace", "user", "daily", "weekly", "hourly", "5-hour", "5hour", "5h", "model", "api",
+const LIMIT_MODIFIERS = [
+  "individual", "personal", "account", "team", "organization", "org",
+  "workspace", "user", "daily", "weekly", "hourly", "five hour", "5 hour",
+  "5hour", "5h", "third party", "3p", "gemini", "claude", "gpt", "model", "api",
 ] as const;
-const QUOTA_STATES = ["exhausted", "exceeded", "reached"] as const;
-const QUOTA_ERROR = /^(?:(?:(?:individual|personal|account|team|org(?:anization)?|workspace|user|daily|weekly|hourly|5[ _-]?hour|5h|model|api)[ _-]+)?quota[ _-]?(?:exhausted|exceeded|reached)|resource[ _-]?exhausted|too many requests|you(?:'ve| have)? hit your .*limit)\b/iu;
-const LIMIT_ERROR = /^(?:rate[ _-]?limit(?:ed)?|usage limit)(?:[ _-]+(?:exceeded|reached|exhausted|error|hit)\b|\s*[:.!]|\s*$)/iu;
+const LIMIT_NOUNS = ["quota", "usage limit"] as const;
+const LIMIT_STATES = ["exhausted", "exceeded", "reached", "hit"] as const;
+const MAX_LIMIT_MODIFIERS = 3;
+const MAX_MODIFIER_PREFIX_LENGTH = 96;
+const MODIFIER_RE = LIMIT_MODIFIERS.join("|");
+const QUOTA_ERROR = new RegExp(
+  `^(?:(?:(?:${MODIFIER_RE}) ){0,${MAX_LIMIT_MODIFIERS}}quota ?(?:exhausted|exceeded|reached)|resource ?exhausted|too many requests|you(?:'ve| have)? hit your .*limit)\\b`,
+  "iu",
+);
+const LIMIT_ERROR = new RegExp(
+  `^(?:rate ?limit(?:ed)?|(?:(?:${MODIFIER_RE}) ){0,${MAX_LIMIT_MODIFIERS}}usage limit)(?: (?:exceeded|reached|exhausted|error|hit)\\b|\\s*[:.!]|\\s*$)`,
+  "iu",
+);
 const STATUS_ERROR = /^429(?:\s*[:.!,]|\s*$|\s+(?:quota|rate|too many|resource|usage|error\b))/iu;
-const DIAGNOSTIC_PREFIXES = [
+const STATIC_DIAGNOSTIC_PREFIXES = [
   "agent executor error:",
   "error:",
   "http:",
@@ -188,27 +199,55 @@ const DIAGNOSTIC_PREFIXES = [
   "you have hit your",
   "rate limit",
   "rate limited",
-  "usage limit",
   "429",
-  ...QUOTA_STATES.map(state => `quota ${state}`),
-  ...QUOTA_MODIFIERS.flatMap(modifier => QUOTA_STATES.map(state => `${modifier} quota ${state}`)),
-].map(entry => entry.replace(/[ _-]+/g, " "));
+] as const;
 
 function stripDiagnosticLead(text: string): string {
   return text.trimStart().replace(/^⚠️?\s*/u, "").replace(/^(?:error|http)[: ]+/iu, "");
 }
 
+function normalizeDiagnosticText(text: string): string {
+  return stripDiagnosticLead(text).replace(/[ _-]+/g, " ");
+}
+
 function isDiagnostic(text: string): boolean {
-  const message = stripDiagnosticLead(text);
+  const message = normalizeDiagnosticText(text);
   return EXECUTOR.test(text) || QUOTA_ERROR.test(message) || LIMIT_ERROR.test(message) || STATUS_ERROR.test(message);
+}
+
+function matchModifierLimitPrefix(input: string, modifiersLeft: number): boolean {
+  if (input.length === 0 || LIMIT_NOUNS.some(noun => noun.startsWith(input))) {
+    return true;
+  }
+  for (const noun of LIMIT_NOUNS) {
+    const nounWithSpace = `${noun} `;
+    if (input.startsWith(nounWithSpace)) {
+      const rest = input.slice(nounWithSpace.length);
+      return rest.length === 0 || LIMIT_STATES.some(state => state.startsWith(rest));
+    }
+  }
+  if (modifiersLeft === 0) {
+    return false;
+  }
+  for (const modifier of LIMIT_MODIFIERS) {
+    if (modifier.startsWith(input)) {
+      return true;
+    }
+    const withSpace = `${modifier} `;
+    if (input.startsWith(withSpace) && matchModifierLimitPrefix(input.slice(withSpace.length), modifiersLeft - 1)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function possibleDiagnostic(text: string): boolean {
   if (isDiagnostic(text)) {
     return true;
   }
-  const prefix = stripDiagnosticLead(text).replace(/[ _-]+/g, " ").toLowerCase();
-  return DIAGNOSTIC_PREFIXES.some(start => start.startsWith(prefix));
+  const prefix = normalizeDiagnosticText(text).toLowerCase();
+  return STATIC_DIAGNOSTIC_PREFIXES.some(start => start.startsWith(prefix)) ||
+    (prefix.length <= MAX_MODIFIER_PREFIX_LENGTH && matchModifierLimitPrefix(prefix, MAX_LIMIT_MODIFIERS));
 }
 
 export function classifyAcpTurnFailure(input: {

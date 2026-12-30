@@ -318,50 +318,37 @@ function inspectTokenStorage(home: string, repair: boolean, issues: HomeIssue[])
 }
 
 const MAX_LIBRARY_SCAN_DEPTH = 8;
-const MAX_ANCESTOR_WALK_DEPTH = 32;
-
-function isAncestorInsideHome(startDir: string, realHome: string): boolean {
-  let current = startDir;
-  for (let depth = 0; depth < MAX_ANCESTOR_WALK_DEPTH; depth += 1) {
-    if (lstatIfPresent(current) !== null) {
-      try {
-        const resolved = realpathSync(current);
-        return resolved === realHome || validateIsolatedHomePath(realHome, resolved).ok;
-      } catch {
-        return false;
-      }
-    }
-    const parent = dirname(current);
-    if (parent === current) {
-      return false;
-    }
-    current = parent;
-  }
-  return false;
-}
+const MAX_LIBRARY_SCAN_ENTRIES = 10_000;
+const CACHE_DIRECTORIES = [".cache", ".cache/homebrew"] as const;
 
 function isSymlinkInsideHome(linkPath: string, realHome: string): boolean {
-  let rawTarget: string;
   try {
-    rawTarget = readlinkSync(linkPath);
+    const resolved = realpathSync.native(linkPath);
+    return validateIsolatedHomePath(realHome, resolved).ok;
   } catch {
     return false;
   }
-  if (rawTarget.includes("\0")) {
-    return false;
-  }
-  const lexicalTarget = resolve(dirname(linkPath), rawTarget);
-  if (!validateIsolatedHomePath(realHome, lexicalTarget).ok) {
-    return false;
-  }
-  try {
-    const resolved = realpathSync(linkPath);
-    return validateIsolatedHomePath(realHome, resolved).ok;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-      return false;
+}
+
+function inspectCacheDirectories(target: string, repair: boolean, issues: HomeIssue[]): void {
+  for (const rel of CACHE_DIRECTORIES) {
+    const path = join(target, ...rel.split("/"));
+    const entry = lstatIfPresent(path);
+    if (!entry) {
+      return;
     }
-    return isAncestorInsideHome(dirname(lexicalTarget), realHome);
+    if (entry.isSymbolicLink()) {
+      if (repair) {
+        unlinkSharedLink(path);
+      } else {
+        issues.push({ path: rel, message: "Unsafe symlink. Run doctor --fix." });
+      }
+      return;
+    }
+    if (!entry.isDirectory()) {
+      issues.push({ path: rel, message: "Inspect and move this path manually." });
+      return;
+    }
   }
 }
 
@@ -385,7 +372,7 @@ function inspectLibrary(target: string, repair: boolean, issues: HomeIssue[]): v
   }
   let realHome: string;
   try {
-    realHome = realpathSync(target);
+    realHome = realpathSync.native(target);
   } catch {
     issues.push({ path: "Library", message: "Inspect and move this path manually." });
     return;
@@ -394,6 +381,7 @@ function inspectLibrary(target: string, repair: boolean, issues: HomeIssue[]): v
   const stack: Array<{ readonly dir: string; readonly rel: string; readonly depth: number }> = [
     { dir: library, rel: "Library", depth: 0 },
   ];
+  let scannedEntries = 0;
   while (stack.length > 0) {
     const current = stack.pop()!;
     let names: string[];
@@ -404,6 +392,12 @@ function inspectLibrary(target: string, repair: boolean, issues: HomeIssue[]): v
       continue;
     }
     for (const name of names) {
+      scannedEntries += 1;
+      if (scannedEntries > MAX_LIBRARY_SCAN_ENTRIES) {
+        issues.push({ path: current.rel, message: "Inspect and move this path manually." });
+        stack.length = 0;
+        break;
+      }
       const childPath = join(current.dir, name);
       const childRel = `${current.rel}/${name}`;
       const child = lstatIfPresent(childPath);
@@ -421,8 +415,12 @@ function inspectLibrary(target: string, repair: boolean, issues: HomeIssue[]): v
         issues.push({ path: childRel, message: "Inspect and move this path manually." });
         continue;
       }
-      if (child.isDirectory() && current.depth < MAX_LIBRARY_SCAN_DEPTH) {
-        stack.push({ dir: childPath, rel: childRel, depth: current.depth + 1 });
+      if (child.isDirectory()) {
+        if (current.depth < MAX_LIBRARY_SCAN_DEPTH) {
+          stack.push({ dir: childPath, rel: childRel, depth: current.depth + 1 });
+        } else {
+          issues.push({ path: childRel, message: "Inspect and move this path manually." });
+        }
       }
     }
   }
@@ -435,12 +433,17 @@ function inspectLibrary(target: string, repair: boolean, issues: HomeIssue[]): v
   }
 }
 
+function isProtectedPath(path: string): boolean {
+  return path === "Library" || path.startsWith("Library/") || path === ".cache" || path === ".cache/homebrew";
+}
+
 function inspectHome(homePath: string, options: IsolatedHomeOptions, repair: boolean) {
   const issues: HomeIssue[] = [];
   const { realRoot, relativePath, target, hostHome } = resolveIsolatedTarget(homePath, options, repair);
   inspectDirectories(realRoot, relativePath, repair, issues);
-  inspectLibrary(target, repair, issues);
   const linkedSources = inspectLinks(target, hostHome, repair, issues);
+  inspectCacheDirectories(target, repair, issues);
+  inspectLibrary(target, repair, issues);
   inspectTokenStorage(target, repair, issues);
   return { homePath: target, linkedSources, issues };
 }
@@ -457,7 +460,7 @@ export function diagnoseIsolatedHome(homePath: string, options: IsolatedHomeOpti
 export function repairIsolatedHome(homePath: string, options: IsolatedHomeOptions = {}): PrepareHomeResult {
   try {
     const result = inspectHome(homePath, options, true);
-    const leak = result.issues.find(issue => issue.path === "Library" || issue.path.startsWith("Library/"));
+    const leak = result.issues.find(issue => isProtectedPath(issue.path));
     if (leak) {
       return { ok: false, error: `${leak.path}: ${leak.message}` };
     }

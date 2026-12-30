@@ -120,7 +120,7 @@ async function openSession(t: TestContext, scenario: string) {
     seedAccount(harness, "omega");
   }
   const selections: Array<{ model?: string; excludeAccountIds?: string[] }> = [];
-  const events: Array<{ event: string; sessionId: string; accountId: string }> = [];
+  const events: Array<{ event: string; sessionId: string; accountId: string; bucket?: string; errorKind?: string }> = [];
   harness.gateway.server.on("request", request => {
     const target = request.url === "/api/events/acp" ? events : selections;
     if (request.url === "/api/events/acp" || request.url === "/api/router/select") {
@@ -262,6 +262,39 @@ test("ACP multi-chunk 5-hour third-party usage limit after tool call swaps for n
   await session.finish();
 });
 
+test("ACP 3P failover reports bucket 3p and selects a 3P-eligible fallback account", { timeout: 10000 }, async (t) => {
+  const session = await openSession(t, "third-party-usage-limit");
+  const store = session.harness.gateway.context.store;
+  const gamma = seedAccount(session.harness, "gamma");
+  const beta = store.getAccount("acc-beta");
+  assert.ok(beta?.quota && gamma.account.quota);
+  const futureReset = new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString();
+  store.updateAccount("acc-beta", {
+    quota: {
+      ...beta.quota,
+      thirdParty5h: { remainingPct: 0, resetAt: futureReset, disabled: false },
+      thirdPartyWeekly: { remainingPct: 0, resetAt: futureReset, disabled: false },
+    },
+  });
+  store.updateAccount("acc-gamma", {
+    quota: {
+      ...gamma.account.quota,
+      thirdParty5h: { remainingPct: 80, resetAt: futureReset, disabled: false },
+      thirdPartyWeekly: { remainingPct: 80, resetAt: futureReset, disabled: false },
+    },
+  });
+  await session.request(30, "session/set_config_option", { sessionId: virtual, configId: "model", value: "claude-sonnet-5-5" });
+  const reply = await session.prompt(7, "second 3p");
+  assert.equal(reply.result?.stopReason, "end_turn");
+  assert.equal(session.updates.at(-1)?.params?.update.content?.text, "gamma answer");
+  const accountError = session.events.find((entry) => entry.event === "account_error");
+  assert.ok(accountError);
+  assert.equal(accountError.accountId, "acc-alpha");
+  assert.equal(accountError.bucket, "3p");
+  assert.equal(accountError.errorKind, "rate_limit");
+  await session.finish();
+});
+
 test("quota diagnostic detection handles modifier prefixes and streamed chunks without holding normal prose", () => {
   const sample = "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h22m27s.";
   assert.equal(classifyAgyError(sample).kind, "rate_limit");
@@ -301,30 +334,29 @@ test("quota diagnostic detection handles modifier prefixes and streamed chunks w
     assert.equal(possibleDiagnostic(compound), true, compound);
   }
 
-  for (const prefix of [
-    "⚠",
-    "⚠ Individual",
-    "⚠ Individual ",
-    "⚠ Individual quota",
-    "⚠ Individual quota reached",
-    "⚠ 5-hour",
-    "⚠ 5-hour third",
-    "⚠ 5-hour third-",
-    "⚠ 5-hour third-party",
-    "⚠ 5-hour third-party usage",
-    "⚠ 5-hour third-party usage limit",
-    "⚠ 5-hour third-party usage limit reach",
-    "Error: Individual",
-    "Error: Individual quota",
-    "5-hour quota",
+  for (const phrase of [
+    "HTTP 429 Too Many Requests",
+    "Rate limit exceeded",
+    "You have hit your weekly limit",
+    "You've hit your daily limit",
+    "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h22m27s.",
+    "⚠ 5-hour third-party usage limit reached. Switch to Gemini models or wait for your limit to reset. Resets in 2h16m55s.",
+    "5-hour third-party usage limit error",
+    "Agent executor error: 429 quota exhausted",
   ]) {
-    assert.equal(possibleDiagnostic(prefix), true, prefix);
+    for (let k = 1; k <= phrase.length; k += 1) {
+      const slice = phrase.slice(0, k);
+      assert.equal(possibleDiagnostic(slice), true, `slice(${k})=${JSON.stringify(slice)} of ${JSON.stringify(phrase)}`);
+    }
   }
 
   for (const prose of [
     "I hit the Individual quota reached message yesterday.",
     "The team quota reached 100% last week.",
     "I hit the 5-hour third-party usage limit reached error.",
+    "API usage limit: 100 requests per minute.",
+    "API usage limit: see the terms of service for details.",
+    "Usage limit: 100 requests per minute.",
     "5-hour sleep is recommended for recovery.",
     "Third-party libraries should be audited.",
     "Gemini can explain how this works.",
@@ -338,6 +370,14 @@ test("quota diagnostic detection handles modifier prefixes and streamed chunks w
     assert.equal(classifyAcpTurnFailure({ endTurnText: prose }), undefined, prose);
     assert.equal(possibleDiagnostic(prose), false, prose);
   }
+  assert.equal(
+    classifyAcpTurnFailure({ endTurnText: "Rate limit exceeded; see the terms of service for details." }),
+    undefined,
+  );
+  assert.equal(
+    classifyAcpTurnFailure({ endTurnText: "⚠ Agent executor error: terms of service violation" })?.kind,
+    "tos_violation",
+  );
 });
 
 for (const scenario of ["partial", "tool-end"]) {

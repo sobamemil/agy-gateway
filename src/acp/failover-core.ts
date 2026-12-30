@@ -175,8 +175,13 @@ const LIMIT_MODIFIERS = [
   "workspace", "user", "daily", "weekly", "hourly", "five hour", "5 hour",
   "5hour", "5h", "third party", "3p", "gemini", "claude", "gpt", "model", "api",
 ] as const;
-const LIMIT_NOUNS = ["quota", "usage limit"] as const;
-const LIMIT_STATES = ["exhausted", "exceeded", "reached", "hit"] as const;
+const LIMIT_NOUN_STATES = [
+  { noun: "quota", states: ["exhausted", "exceeded", "reached"] },
+  { noun: "usage limit", states: ["exceeded", "reached", "exhausted", "hit", "error"] },
+] as const;
+const RATE_LIMIT_STATES = ["exceeded", "reached", "exhausted", "error", "hit"] as const;
+const HIT_LIMIT_LEADS = ["you've hit your ", "you have hit your "] as const;
+const STATUS_SUFFIXES = ["quota", "rate", "too many", "resource", "usage", "error"] as const;
 const MAX_LIMIT_MODIFIERS = 3;
 const MAX_MODIFIER_PREFIX_LENGTH = 96;
 const MODIFIER_RE = LIMIT_MODIFIERS.join("|");
@@ -185,7 +190,7 @@ const QUOTA_ERROR = new RegExp(
   "iu",
 );
 const LIMIT_ERROR = new RegExp(
-  `^(?:rate ?limit(?:ed)?|(?:(?:${MODIFIER_RE}) ){0,${MAX_LIMIT_MODIFIERS}}usage limit)(?: (?:exceeded|reached|exhausted|error|hit)\\b|\\s*[:.!]|\\s*$)`,
+  `^(?:rate ?limit(?:ed)?(?: (?:exceeded|reached|exhausted|error|hit)\\b|\\s*[:.!]|\\s*$)|(?:(?:${MODIFIER_RE}) ){0,${MAX_LIMIT_MODIFIERS}}usage limit (?:exceeded|reached|exhausted|hit|error)\\b)`,
   "iu",
 );
 const STATUS_ERROR = /^429(?:\s*[:.!,]|\s*$|\s+(?:quota|rate|too many|resource|usage|error\b))/iu;
@@ -193,10 +198,9 @@ const STATIC_DIAGNOSTIC_PREFIXES = [
   "agent executor error:",
   "error:",
   "http:",
+  "http 429",
   "resource exhausted",
   "too many requests",
-  "you've hit your",
-  "you have hit your",
   "rate limit",
   "rate limited",
   "429",
@@ -216,14 +220,14 @@ function isDiagnostic(text: string): boolean {
 }
 
 function matchModifierLimitPrefix(input: string, modifiersLeft: number): boolean {
-  if (input.length === 0 || LIMIT_NOUNS.some(noun => noun.startsWith(input))) {
+  if (input.length === 0 || LIMIT_NOUN_STATES.some(({ noun }) => noun.startsWith(input))) {
     return true;
   }
-  for (const noun of LIMIT_NOUNS) {
+  for (const { noun, states } of LIMIT_NOUN_STATES) {
     const nounWithSpace = `${noun} `;
     if (input.startsWith(nounWithSpace)) {
       const rest = input.slice(nounWithSpace.length);
-      return rest.length === 0 || LIMIT_STATES.some(state => state.startsWith(rest));
+      return rest.length === 0 || states.some(state => state.startsWith(rest));
     }
   }
   if (modifiersLeft === 0) {
@@ -241,13 +245,46 @@ function matchModifierLimitPrefix(input: string, modifiersLeft: number): boolean
   return false;
 }
 
+function matchHitLimitPrefix(prefix: string): boolean {
+  for (const lead of HIT_LIMIT_LEADS) {
+    if (lead.startsWith(prefix)) {
+      return true;
+    }
+    if (prefix.startsWith(lead)) {
+      const rest = prefix.slice(lead.length);
+      return rest.length === 0 || ["limit", ...LIMIT_MODIFIERS.map(modifier => `${modifier} limit`)]
+        .some(target => target.startsWith(rest));
+    }
+  }
+  return false;
+}
+
+function matchRateOrStatusPrefix(prefix: string): boolean {
+  for (const lead of ["rate limit ", "rate limited "]) {
+    if (prefix.startsWith(lead)) {
+      const rest = prefix.slice(lead.length);
+      return rest.length === 0 || RATE_LIMIT_STATES.some(state => state.startsWith(rest));
+    }
+  }
+  if (prefix.startsWith("429 ")) {
+    const rest = prefix.slice(4);
+    return rest.length === 0 || STATUS_SUFFIXES.some(suffix => suffix.startsWith(rest));
+  }
+  return false;
+}
+
 export function possibleDiagnostic(text: string): boolean {
   if (isDiagnostic(text)) {
     return true;
   }
   const prefix = normalizeDiagnosticText(text).toLowerCase();
-  return STATIC_DIAGNOSTIC_PREFIXES.some(start => start.startsWith(prefix)) ||
-    (prefix.length <= MAX_MODIFIER_PREFIX_LENGTH && matchModifierLimitPrefix(prefix, MAX_LIMIT_MODIFIERS));
+  if (STATIC_DIAGNOSTIC_PREFIXES.some(start => start.startsWith(prefix))) {
+    return true;
+  }
+  if (matchRateOrStatusPrefix(prefix) || matchHitLimitPrefix(prefix)) {
+    return true;
+  }
+  return prefix.length <= MAX_MODIFIER_PREFIX_LENGTH && matchModifierLimitPrefix(prefix, MAX_LIMIT_MODIFIERS);
 }
 
 export function classifyAcpTurnFailure(input: {
@@ -265,7 +302,12 @@ export function classifyAcpTurnFailure(input: {
     return classifyAgyError(input.stderr, input.exitCode);
   }
   const text = input.endTurnText ?? "";
-  return isDiagnostic(text) ? classifyAgyError(text) : undefined;
+  if (!isDiagnostic(text)) {
+    return undefined;
+  }
+  const classification = classifyAgyError(text);
+  const explicitLead = EXECUTOR.test(text) || /^\s*⚠/u.test(text);
+  return classification.kind === "tos_violation" && !explicitLead ? undefined : classification;
 }
 
 export function decideFailoverAction(input: {

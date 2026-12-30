@@ -168,7 +168,7 @@ export function resolveRoutingBucket(bucket: RoutingBucket, model: string | null
 const TOS_PATTERN = /TOS_VIOLATION|terms[ _-]of[ _-]service|\btos[_ -]violation\b/i;
 const VALIDATION_PATTERN = /VALIDATION_REQUIRED|validation[_ -]required|account verification required/i;
 const RATE_LIMIT_PATTERN =
-  /\b429\b|rate[ _-]?limit|quota[ _-]?(?:exhausted|exceeded|reached)|resource[ _-]?exhausted|too many requests|usage limit|hit your (?:weekly|5-hour|five hour|usage) limit|weekly limit/i;
+  /\b429\b|rate[ _-]?limit|quota[ _-]?(?:exhausted|exceeded|reached)|resource[ _-]?exhausted|too many requests|usage[ _-]+limit|hit your (?:weekly|5-hour|five hour|usage) limit|weekly limit/i;
 const AUTHENTICATION_PATTERN =
   /\b401\b|not (?:signed|logged) in|login required|unauthenticated|authentication (?:failed|required)|invalid credentials|invalid_grant|token expired|please (?:sign|log) in/i;
 const REAUTHENTICATE_PATTERN = /re-?authenticate/i;

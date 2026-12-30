@@ -7,7 +7,7 @@ import {
   linkSync,
   lstatSync,
   mkdirSync,
-  readdirSync,
+  opendirSync,
   readlinkSync,
   realpathSync,
   symlinkSync,
@@ -385,44 +385,51 @@ function inspectLibrary(target: string, repair: boolean, issues: HomeIssue[], ma
   let scannedEntries = 0;
   while (stack.length > 0) {
     const current = stack.pop()!;
-    let names: string[];
+    let dir;
     try {
-      names = readdirSync(current.dir);
+      dir = opendirSync(current.dir);
     } catch {
       issues.push({ path: current.rel, message: "Inspect and move this path manually." });
       continue;
     }
-    for (const name of names) {
-      scannedEntries += 1;
-      if (scannedEntries > maxEntries) {
-        issues.push({ path: current.rel, message: "Inspect and move this path manually." });
-        stack.length = 0;
-        break;
-      }
-      const childPath = join(current.dir, name);
-      const childRel = `${current.rel}/${name}`;
-      const child = lstatIfPresent(childPath);
-      if (!child) {
-        continue;
-      }
-      const isKeychains = current.depth === 0 && name.toLowerCase() === "keychains";
-      if (child.isSymbolicLink()) {
-        if (isKeychains || !isSymlinkInsideHome(childPath, realHome)) {
-          unsafeLinks.push({ path: childPath, rel: childRel });
+    try {
+      for (let dirent = dir.readSync(); dirent !== null; dirent = dir.readSync()) {
+        scannedEntries += 1;
+        if (scannedEntries > maxEntries) {
+          issues.push({ path: current.rel, message: "Inspect and move this path manually." });
+          stack.length = 0;
+          break;
         }
-        continue;
-      }
-      if (isKeychains) {
-        issues.push({ path: childRel, message: "Inspect and move this path manually." });
-        continue;
-      }
-      if (child.isDirectory()) {
-        if (current.depth < MAX_LIBRARY_SCAN_DEPTH) {
-          stack.push({ dir: childPath, rel: childRel, depth: current.depth + 1 });
-        } else {
+        const name = dirent.name;
+        const childPath = join(current.dir, name);
+        const childRel = `${current.rel}/${name}`;
+        const child = lstatIfPresent(childPath);
+        if (!child) {
+          continue;
+        }
+        const isKeychains = current.depth === 0 && name.toLowerCase() === "keychains";
+        if (child.isSymbolicLink()) {
+          if (isKeychains || !isSymlinkInsideHome(childPath, realHome)) {
+            unsafeLinks.push({ path: childPath, rel: childRel });
+          }
+          continue;
+        }
+        if (isKeychains) {
           issues.push({ path: childRel, message: "Inspect and move this path manually." });
+          continue;
+        }
+        if (child.isDirectory()) {
+          if (current.depth < MAX_LIBRARY_SCAN_DEPTH) {
+            stack.push({ dir: childPath, rel: childRel, depth: current.depth + 1 });
+          } else {
+            issues.push({ path: childRel, message: "Inspect and move this path manually." });
+          }
         }
       }
+    } catch {
+      issues.push({ path: current.rel, message: "Inspect and move this path manually." });
+    } finally {
+      dir.closeSync();
     }
   }
   for (const link of unsafeLinks) {

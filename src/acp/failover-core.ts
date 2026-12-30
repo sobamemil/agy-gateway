@@ -196,6 +196,12 @@ const PLAIN_PREFIXES = [
   "rate limit error",
   "rate limit hit",
   "rate limited",
+  "ratelimit exceeded",
+  "ratelimit reached",
+  "ratelimit exhausted",
+  "ratelimit error",
+  "ratelimit hit",
+  "ratelimited",
   "usage limit exceeded",
   "usage limit reached",
   "usage limit exhausted",
@@ -261,8 +267,7 @@ export function classifyAcpTurnFailure(input: {
     return undefined;
   }
   const classification = classifyAgyError(text);
-  const explicitLead = EXECUTOR.test(text) || hasWarningLead(text);
-  if (!explicitLead && (classification.kind === "tos_violation" || classification.kind === "validation_required")) {
+  if (!EXECUTOR.test(text) && (classification.kind === "tos_violation" || classification.kind === "validation_required")) {
     return undefined;
   }
   return classification;

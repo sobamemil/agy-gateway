@@ -54,6 +54,7 @@ class Prompt {
   readonly cancel = new AbortController();
   emittedOutputToClient = false;
   sawToolCall = false;
+  awaitingPostToolBoundary = false;
   assistantText = "";
   held: string[] = [];
   diagnostic = "";
@@ -63,9 +64,10 @@ class Prompt {
   observe(frame: Frame, line: string): boolean {
     const update = record(record(frame.params).update);
     const content = record(update.content);
-    if (update.sessionUpdate === "agent_message_chunk" && typeof content.text === "string") {
+    const isTextChunk = update.sessionUpdate === "agent_message_chunk" && typeof content.text === "string";
+    if (isTextChunk) {
       const candidate = this.diagnostic + content.text;
-      const boundary = !this.emittedOutputToClient || this.sawToolCall || candidate.trimStart().startsWith("⚠");
+      const boundary = !this.emittedOutputToClient || this.awaitingPostToolBoundary || candidate.trimStart().startsWith("⚠");
       if (boundary && candidate.length < MAX_CAPTURE && this.held.length < 64 && possibleDiagnostic(candidate)) {
         this.held.push(line);
         this.diagnostic = candidate;
@@ -79,6 +81,11 @@ class Prompt {
     const effects = turnEffects(frame);
     if (effects.emittedOutputToClient || effects.sawToolCall) {
       this.flush();
+    }
+    if (effects.sawToolCall) {
+      this.awaitingPostToolBoundary = true;
+    } else if (isTextChunk) {
+      this.awaitingPostToolBoundary = false;
     }
     this.sawToolCall ||= effects.sawToolCall;
     this.emittedOutputToClient ||= effects.emittedOutputToClient;

@@ -89,6 +89,13 @@ input.on("line", line => {
       text("⚠ 5-hour third-party usage limit reached. Switch to Gemini models or wait for your limit to reset. Resets in 2h16m55s.");
       return send({id,result:{stopReason:"end_turn"}});
     }
+    if (scenario === "post-tool-prose") {
+      update({sessionUpdate:"tool_call",toolCallId:"t",title:"read",kind:"read"});
+      text("API");
+      text(" usage");
+      text(" limit: 100 requests per minute.");
+      return send({id,result:{stopReason:"end_turn"}});
+    }
     return send({id,error:{code:429,message:"429 quota exhausted"}});
   }
   text(home + " answer");
@@ -262,6 +269,19 @@ test("ACP multi-chunk 5-hour third-party usage limit after tool call swaps for n
   await session.finish();
 });
 
+test("ACP post-tool split prose never triggers diagnostic hold or failover", { timeout: 10000 }, async (t) => {
+  const session = await openSession(t, "post-tool-prose");
+  const response = await session.prompt(7, "second");
+  assert.equal(response.result?.stopReason, "end_turn");
+  const textChunks = session.updates
+    .filter((frame) => frame.params?.update.sessionUpdate === "agent_message_chunk")
+    .map((frame) => frame.params?.update.content?.text ?? "");
+  assert.equal(textChunks.slice(1).join(""), "API usage limit: 100 requests per minute.");
+  assert.equal(session.events.some((entry) => entry.event === "account_error"), false);
+  assert.equal(session.selections.length, 1);
+  await session.finish();
+});
+
 test("ACP 3P failover reports bucket 3p and selects a 3P-eligible fallback account", { timeout: 10000 }, async (t) => {
   const session = await openSession(t, "third-party-usage-limit");
   const store = session.harness.gateway.context.store;
@@ -347,6 +367,8 @@ test("quota diagnostic detection handles modifier prefixes and streamed chunks w
     "Usage limit.",
     "HTTP 429 Too Many Requests",
     "Rate limit exceeded",
+    "RateLimit exceeded",
+    "RateLimited.",
     "You hit your weekly limit",
     "You've hit your usage limit",
     "You have hit your weekly limit",
@@ -387,6 +409,10 @@ test("quota diagnostic detection handles modifier prefixes and streamed chunks w
   );
   assert.equal(
     classifyAcpTurnFailure({ endTurnText: "Rate limit exceeded; VALIDATION_REQUIRED is handled separately." }),
+    undefined,
+  );
+  assert.equal(
+    classifyAcpTurnFailure({ endTurnText: "⚠ API usage limit error handling should distinguish VALIDATION_REQUIRED from 429." }),
     undefined,
   );
   assert.equal(
